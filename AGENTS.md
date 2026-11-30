@@ -21,16 +21,16 @@ task install
 
 ## How it is installed
 
-Users install from GitHub: `pi install git:git@github.com:joe5saia/pi-mcp-next`. pi clones `master` into `~/.pi/agent/git/github.com/joe5saia/pi-mcp-next` and runs a production `npm install` there, so:
+Users install from GitHub: `pi install git:github.com/joe5saia/pi-mcp-next`. pi clones `master` into `~/.pi/agent/git/github.com/joe5saia/pi-mcp-next` and runs a production `npm install` there, so:
 
-- A change reaches an installed pi only after it is pushed and `pi update git:git@github.com:joe5saia/pi-mcp-next` is run, followed by `/reload` in open sessions.
+- A change reaches an installed pi only after it is pushed and `pi update git:github.com/joe5saia/pi-mcp-next` is run, followed by `/reload` in open sessions.
 - Everything the extension needs at runtime must be committed (`vendor/pi`, `packages/pi-mcp`, `src`) or listed in `dependencies`. `devDependencies` are not installed there.
 - Do not edit the clone under `~/.pi/agent/git/`; work in a checkout.
 
 Never load the installed package and a checkout together: both register `/mcp` and both connect every server. To try uncommitted work in a real pi, either:
 
 - Run once without the installed packages: `pi -ne -e builtin:codemode -e builtin:tool-search -e ./extension.ts`. `-ne` also drops every other installed extension, such as model providers, so pass `--provider` and `--model` for one that is built in.
-- Swap the installed package: `pi remove git:git@github.com:joe5saia/pi-mcp-next`, then `pi install "$PWD"`. Restore the GitHub install when done.
+- Swap the installed package: `pi remove git:github.com/joe5saia/pi-mcp-next`, then `pi install "$PWD"`. Restore the GitHub install when done.
 
 ## Tasks
 

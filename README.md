@@ -12,10 +12,10 @@ Everything pi documents for MCP works as documented: `mcp.json`, project overrid
 Needs Node 22.19 or later and pi 1.7.0 or later.
 
 ```sh
-pi install git:git@github.com:joe5saia/pi-mcp-next
+pi install git:github.com/joe5saia/pi-mcp-next
 ```
 
-pi clones the repository into `~/.pi/agent/git/` and installs its runtime dependencies. `pi update git:git@github.com:joe5saia/pi-mcp-next` pulls the latest commit; run `/reload` in open sessions afterwards. `pi remove` with the same source uninstalls it.
+pi clones the repository into `~/.pi/agent/git/` and installs its runtime dependencies. `pi update git:github.com/joe5saia/pi-mcp-next` pulls the latest commit; run `/reload` in open sessions afterwards. `pi remove` with the same source uninstalls it.
 
 To run a working copy instead, for development, remove the git package and install the checkout: `task install && pi install "$PWD"`. Install only one of the two, since both register `/mcp`.
 
@@ -147,3 +147,7 @@ The end-to-end tests start `pi --mode rpc` with a scripted model behind a local 
 - `test/e2e/next/` covers what this package adds.
 
 `PI_MCP_E2E_PI=/path/to/pi` runs the suite against another pi, such as an installed binary. `task test-server` starts the test server on its own for manual testing.
+
+## License
+
+MIT, see `LICENSE`. The files under `vendor/pi/` are copied from [pi](https://github.com/earendil-works/pi), copyright Earendil Inc., also MIT; their license is `vendor/pi/LICENSE`, and the notices for code pi itself adapted are in `vendor/pi/packages/mcp/THIRD_PARTY_NOTICES/`.
