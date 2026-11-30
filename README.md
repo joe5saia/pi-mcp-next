@@ -12,9 +12,12 @@ Everything pi documents for MCP works as documented: `mcp.json`, project overrid
 Needs Node 22.19 or later and pi 1.7.0 or later.
 
 ```sh
-npm ci
-pi install "$PWD"
+pi install git:git@github.com:joe5saia/pi-mcp-next
 ```
+
+pi clones the repository into `~/.pi/agent/git/` and installs its runtime dependencies. `pi update git:git@github.com:joe5saia/pi-mcp-next` pulls the latest commit; run `/reload` in open sessions afterwards. `pi remove` with the same source uninstalls it.
+
+To run a working copy instead, for development, remove the git package and install the checkout: `task install && pi install "$PWD"`. Install only one of the two, since both register `/mcp`.
 
 The extension registers `/mcp`, so pi leaves its built-in MCP extension out and warns about that at every start. To silence the warning, turn the built-in off in `~/.pi/agent/settings.json`:
 

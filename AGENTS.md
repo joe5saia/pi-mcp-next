@@ -19,6 +19,16 @@ Needs Node 22.19 or later, [Task](https://taskfile.dev), and for syncing a check
 task install
 ```
 
+## How it is installed
+
+Users install from GitHub: `pi install git:git@github.com:joe5saia/pi-mcp-next`. pi clones `master` into `~/.pi/agent/git/github.com/joe5saia/pi-mcp-next` and runs a production `npm install` there, so:
+
+- A change reaches an installed pi only after it is pushed and `pi update git:git@github.com:joe5saia/pi-mcp-next` is run, followed by `/reload` in open sessions.
+- Everything the extension needs at runtime must be committed (`vendor/pi`, `packages/pi-mcp`, `src`) or listed in `dependencies`. `devDependencies` are not installed there.
+- Do not edit the clone under `~/.pi/agent/git/`; work in a checkout.
+
+To try uncommitted work in a real pi, load the checkout for one run with `pi -e ./extension.ts`, or swap the installed package: `pi remove git:git@github.com:joe5saia/pi-mcp-next`, then `pi install "$PWD"`. Never have both installed, since both register `/mcp`. Restore the GitHub install when done.
+
 ## Tasks
 
 All workflows are tasks in `Taskfile.yml`. `package.json` has no scripts. `task` lists them. Arguments after `--` go to the underlying command.
