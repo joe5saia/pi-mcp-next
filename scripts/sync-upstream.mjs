@@ -3,6 +3,7 @@
 // (`packages/coding-agent/src/extensions/mcp`) from the official pi repository at one commit.
 //
 //   node scripts/sync-upstream.mjs [--repo ~/Projects/pi] [--ref origin/main] [--fetch]
+//   node scripts/sync-upstream.mjs --same-commit        # apply patches/ again without moving the baseline
 //   node scripts/sync-upstream.mjs --check              # verify vendor/pi against UPSTREAM.json
 //   node scripts/sync-upstream.mjs --make-patch hooks   # after editing vendored files: rewrite patches/hooks.patch
 //
@@ -26,6 +27,8 @@ const { values: args } = parseArgs({
 		fetch: { type: "boolean", default: false },
 		check: { type: "boolean", default: false },
 		"make-patch": { type: "string" },
+		// Vendor the commit UPSTREAM.json already names, whatever `--ref` points at now.
+		"same-commit": { type: "boolean", default: false },
 	},
 });
 
@@ -133,7 +136,9 @@ if (args["make-patch"]) {
 }
 
 if (args.fetch) git(args.repo, "fetch", "--quiet", "origin");
-const commit = git(args.repo, "rev-parse", `${args.ref}^{commit}`).toString().trim();
+const pinned = args["same-commit"] ? JSON.parse(readFileSync(manifestPath, "utf8")) : undefined;
+const ref = pinned ? pinned.ref : args.ref;
+const commit = git(args.repo, "rev-parse", `${pinned ? pinned.commit : args.ref}^{commit}`).toString().trim();
 const committed = git(args.repo, "show", "-s", "--format=%cI", commit).toString().trim();
 const remote = git(args.repo, "remote", "get-url", "origin").toString().trim();
 if (!/earendil-works\/pi(\.git)?$/.test(remote)) throw new Error(`${args.repo} is not a checkout of earendil-works/pi (${remote})`);
@@ -169,7 +174,7 @@ const stray = walk(join(vendor, "packages"))
 	.filter((path) => !(path in files));
 writeFileSync(
 	manifestPath,
-	`${JSON.stringify({ repository: "https://github.com/earendil-works/pi", ref: args.ref, commit, committed, patches: patches(), shims: stray.sort(), patched, files }, null, "\t")}\n`,
+	`${JSON.stringify({ repository: "https://github.com/earendil-works/pi", ref, commit, committed, patches: patches(), shims: stray.sort(), patched, files }, null, "\t")}\n`,
 );
 // The package extensions and tests import as `@earendil-works/pi-mcp` names the commit it is.
 const shimPath = join(root, "packages/pi-mcp/package.json");

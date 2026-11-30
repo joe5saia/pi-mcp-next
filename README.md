@@ -3,7 +3,7 @@
 A [pi](https://github.com/earendil-works/pi) extension that replaces pi's built-in MCP support with the same code from pi's `main` branch, plus a layer for what that code does not do yet.
 
 - **Baseline:** pi's MCP client (`packages/mcp`) and its built-in MCP extension (`packages/coding-agent/src/extensions/mcp`), vendored unchanged from the commit named in `vendor/pi/UPSTREAM.json`. That includes MCP `2026-07-28` (the stateless revision), which pi 1.7.0 does not have.
-- **On top** (`src/`): MCP Events, elicitation, watches of single resources, and the `mcp_next_catalog` tool for prompts, completions, event types, and read-only Skills over MCP.
+- **On top** (`src/`): MCP Events, MCP Tasks, MCP Apps, elicitation, watches of single resources, and the `mcp_next_catalog` tool for prompts, completions, event types, and read-only Skills over MCP.
 
 Everything pi documents for MCP works as documented: `mcp.json`, project overrides, exposure, OAuth, `/mcp`, the resource tools. See pi's `docs/mcp.md`.
 
@@ -83,6 +83,59 @@ Other extensions listen on `pi.events`:
 | `mcp-next:warning` | `{ server, watch, name, message }` |
 | `mcp-next:notification` | `{ server, method, params? }` for resource updates and prompt, resource and event-type list changes |
 
+## MCP Tasks
+
+[Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) (`io.modelcontextprotocol/tasks`) let a server answer a tool call with a task handle and finish the work later. pi declares the extension on every request. When a `tools/call` returns a task, the tool call waits for it, so the model and codemode scripts see only the final result:
+
+- It polls `tasks/get` at the interval the server asks for (never faster than once a second), and takes pushed `notifications/tasks` when the server sends them.
+- A task in `input_required` is answered once with `tasks/update`, through the same dialogs as elicitation.
+- Aborting the tool call sends `tasks/cancel`.
+- A `failed` task, a task the server cancelled, and a task the server no longer knows fail the tool call with the server's message.
+- The server's status messages show as the tool's progress.
+
+| Command | Does |
+|---|---|
+| `/mcp tasks` | Lists the tasks pi knows of, newest last |
+| `/mcp task <server> <task>` | Asks the server for the task's state and result |
+| `/mcp task-cancel <server> <task>` | Asks the server to cancel it |
+
+Task IDs, tool names and statuses (no arguments or results) are kept in `<agent dir>/mcp-next-tasks.json`, so a task that outlived its tool call can be looked up after a restart. The model can do the same with `mcp_next_catalog` `tasks/get`.
+
+Tasks need a `2026-07-28` connection to a server that advertises the extension. The experimental tasks of the `2025-11-25` revision are not implemented.
+
+## MCP Apps
+
+[Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`, spec `2026-01-26`) let a tool come with an interactive view: an HTML resource (`ui://…`) that renders the tool's result. pi is a terminal program, so views are shown in your browser, served from two loopback ports of the pi process.
+
+When the model calls a tool that has a view, the model gets the tool's result as always, and the view opens in the browser with the tool's arguments and result. The view can:
+
+- call the server's tools and read its resources (only tools whose `visibility` includes `app`; calls go to the view's own server)
+- put text into the model's context (`ui/update-model-context`): the latest update of each view goes with your next prompt, once, marked as untrusted data
+- ask to send a chat message, open a link, or save a file: **each asks you first**. Links must be `http(s)`. Files go to `~/Downloads` under a sanitized name and never overwrite
+- switch between `inline` and `fullscreen`, log (to the `mcp-next:app-log` bus topic), and close itself
+
+Tools with `visibility: ["app"]` are never declared to the model, whatever `exposure` says.
+
+| Command | Does |
+|---|---|
+| `/mcp apps` | Lists the views of the session |
+| `/mcp app [view]` | Opens a view (the newest without a number) in the browser |
+| `/mcp app-close <view>` | Closes a view, letting it save its state first |
+
+`PI_MCP_APPS` sets when views open: `auto` (default) as soon as the tool is called, `manual` only on `/mcp app`, `off` for no views (the extension is then not declared, so servers fall back to text). Print and JSON modes behave as `off`. `PI_MCP_APPS_DOWNLOAD_DIR` changes where files are saved.
+
+### Sandbox
+
+A view is content of the MCP server and is treated as hostile:
+
+- It runs in a sandboxed frame inside a proxy frame on its own origin, different from the page that talks to pi. It cannot reach that page.
+- Its content security policy allows inline script and style and nothing from the network, except the origins the resource declares in `_meta.ui.csp`. Entries that are not plain origins are dropped. No `eval`.
+- Of the permissions a resource can ask for, only `clipboardWrite` is granted. Camera, microphone and geolocation are not.
+- The page is served only on `127.0.0.1`, to requests that carry the view's random token and the right `Host` and `Origin`.
+- pi reads the view's messages as JSON-RPC and answers only the methods above. Everything else is `Method not found`.
+
+Not implemented: sampling from views, the `pip` display mode, streaming of partial tool arguments, and the tools a view itself offers (draft spec).
+
 ## Elicitation
 
 Tools that ask the user for input work in interactive and RPC sessions, on both protocol eras. Form requests ask once whether to share, then field by field; URL requests show the URL and never open it. Only `https` URLs without credentials are shown. Print and JSON modes do not declare elicitation, so servers fail such calls instead of waiting.
@@ -98,25 +151,26 @@ One tool, declared when a server has `direct` exposure and reachable from codemo
 - `discover`: protocol version, server info, capabilities, instructions
 - `prompts/list`, `prompts/get`, `completion/complete`
 - `events/list`, `events/inbox`
+- `tasks/get`: state and result of a task
 - `skills/list`, `skills/get`, `skills/preview`, `resources/directory/read` ([Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)): read-only. `skills/preview` returns one text file of a skill after checking it against the size and SHA-256 the server lists, and `SKILL.md` against the entry's frontmatter. Nothing is installed or activated.
 
 ## Not implemented
 
-Webhook event delivery, sampling, MCP Apps, Tasks, and the legacy HTTP+SSE transport.
+Webhook event delivery, sampling, and the legacy HTTP+SSE transport.
 
 ## Layout
 
 ```text
 extension.ts            entry point pi loads
-src/                    the layer on top: events, elicitation, skills, catalog, commands
+src/                    the layer on top: events, tasks, apps, elicitation, skills, catalog, commands
 vendor/pi/              files of the pi repository at one commit, plus shims (see vendor/pi/README.md)
 patches/                the changes made to vendored files: hooks the layer uses
 packages/pi-mcp/        makes vendor/pi/packages/mcp importable as @earendil-works/pi-mcp
-test/server/            a local MCP test server (HTTP and stdio, both protocol eras, OAuth, Events, Skills)
+test/server/            a local MCP test server (HTTP and stdio, both protocol eras, OAuth, Events, Skills, Tasks, Apps)
 test/e2e/               end-to-end tests
 ```
 
-The patch adds extension points and changes no behavior: client capabilities and per-client setup in `runtime.ts`, `/mcp` subcommands and status lines in `index.ts`, and request headers and the request id in `client.ts`. Upstream's own tests pass with it applied.
+The patch adds extension points and changes no behavior: client capabilities, per-client setup and a wrapper around tool calls in `runtime.ts`; `/mcp` subcommands, status lines and a per-tool exposure override in `index.ts`; and request headers, the request id and resolvers for extension result types in `client.ts`. Upstream's own tests pass with it applied.
 
 ### Update the baseline
 
@@ -145,6 +199,8 @@ The end-to-end tests start `pi --mode rpc` with a scripted model behind a local 
 
 - `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `task test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. `stateless.test.ts` is skipped against the 1.7.0 built-in, which predates `2026-07-28`.
 - `test/e2e/next/` covers what this package adds.
+
+The MCP Apps tests show views in a headless Chromium (`chromium` on the `PATH`, or `PI_MCP_E2E_BROWSER`) and are skipped without one.
 
 `PI_MCP_E2E_PI=/path/to/pi` runs the suite against another pi, such as an installed binary. `task test-server` starts the test server on its own for manual testing.
 

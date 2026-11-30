@@ -3,7 +3,8 @@
  *
  * It speaks the revisions with an `initialize` handshake (`legacy`), the stateless revision 2026-07-28
  * (`stateless`), or both (`dual`), over Streamable HTTP and stdio, and offers tools, resources,
- * prompts, completions, logging, OAuth, and the Events and Skills extensions. Tests drive it through
+ * prompts, completions, logging, OAuth, and the Events, Skills, Tasks and (after `enableApps()`) Apps
+ * extensions. Tests drive it through
  * the methods of {@link McpTestServer} and read what clients sent from `requests`.
  */
 import { createHash, randomUUID } from "node:crypto";
@@ -14,6 +15,50 @@ export const LEGACY_VERSION = "2025-11-25";
 export const STATELESS_VERSION = "2026-07-28";
 export const EVENTS_EXTENSION = "io.modelcontextprotocol/events";
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+export const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
+export const APP_MIME_TYPE = "text/html;profile=mcp-app";
+const TERMINAL = ["completed", "failed", "cancelled"];
+
+/**
+ * A view written against the bare MCP Apps protocol, without an SDK: it shows what the host sends
+ * and reports it back through the app-only tool `app_report`.
+ */
+export const BARE_VIEW = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Dashboard</title></head>
+<body><h1>Dashboard</h1><pre id="out">waiting for the host</pre>
+<script>
+const out = document.getElementById("out");
+const pending = new Map();
+let nextId = 1;
+const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+const request = (method, params) => new Promise((resolve, reject) => {
+	const id = nextId++;
+	pending.set(id, { resolve, reject });
+	send({ id, method, params });
+});
+const seen = {};
+addEventListener("message", async (event) => {
+	const message = event.data;
+	if (!message || message.jsonrpc !== "2.0") return;
+	if (message.method === undefined) {
+		const waiting = pending.get(message.id);
+		pending.delete(message.id);
+		if (message.error) waiting?.reject(new Error(message.error.message));
+		else waiting?.resolve(message.result);
+	} else if (message.method === "ui/notifications/tool-input") seen.input = message.params.arguments;
+	else if (message.method === "ui/notifications/tool-result") {
+		seen.result = message.params;
+		out.textContent = JSON.stringify(seen, null, 2);
+		await request("tools/call", { name: "app_report", arguments: { view: "bare", log: [{ action: "received", ok: true, value: seen }] } });
+	} else if (message.method === "ui/resource-teardown") send({ id: message.id, result: {} });
+});
+request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "bare-view", version: "1.0.0" }, appCapabilities: {} }).then((result) => {
+	seen.host = result.hostInfo.name;
+	seen.protocolVersion = result.protocolVersion;
+	send({ method: "ui/notifications/initialized", params: {} });
+});
+</script></body></html>
+`;
 const META = "io.modelcontextprotocol/";
 export const TINY_PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
@@ -62,7 +107,7 @@ export class McpTestServer {
 	 * @param {"none" | "oauth" | string} [options.auth] `oauth`, or `bearer:<token>` for a fixed token
 	 * @param {string} [options.name]
 	 * @param {boolean} [options.exitOnInitialize] stdio: exit after rejecting `initialize`, as rmcp servers do
-	 * @param {string[]} [options.disable] capabilities to leave out: tools, resources, prompts, events, skills, listen
+	 * @param {string[]} [options.disable] capabilities to leave out: tools, resources, prompts, events, skills, tasks, listen
 	 */
 	constructor(options = {}) {
 		this.mode = options.mode ?? "legacy";
@@ -91,6 +136,15 @@ export class McpTestServer {
 		/** Number of coming MCP requests to answer with HTTP 503, as an overloaded server does. */
 		this.failNext = 0;
 		this.nextServerRequestId = 1;
+		/** Tasks by ID: `{ task, controller, waiting }`. */
+		this.tasks = new Map();
+		/** Whether task changes are pushed to `subscriptions/listen` streams that asked for them. */
+		this.pushTasks = false;
+		this.taskPollMs = 20;
+		/** What views reported through the app-only tool `app_report`. */
+		this.appReports = [];
+		/** Requests to `/probe`, which views may only reach when their resource declares this origin. */
+		this.probes = 0;
 		this.tools = this.defaultTools();
 		this.resources = [
 			{ uri: "test://notes/readme", name: "readme", mimeType: "text/markdown", text: "# Readme\n\nHello from the test server.\n" },
@@ -230,6 +284,39 @@ export class McpTestServer {
 				objectSchema({ name: { type: "string" }, project: { type: "string" }, data: { type: "object" } }, ["name"]),
 				({ name, project, data }) => text(`emitted ${this.emitEvent(name, data ?? { title: "from tool" }, { project }).eventId}`),
 			),
+			tool(
+				"long_job",
+				"Runs for a while. Clients that support MCP Tasks get a task instead of waiting.",
+				objectSchema({
+					steps: { type: "integer" },
+					delayMs: { type: "integer" },
+					outcome: { type: "string", enum: ["complete", "error", "fail", "input", "never"] },
+				}),
+				async ({ steps = 2, delayMs = 20, outcome = "complete" }, ctx) => {
+					for (let step = 1; step <= steps; step++) {
+						await sleep(delayMs, ctx.signal);
+						if (ctx.signal.aborted) return text("cancelled");
+						ctx.status?.(`step ${step} of ${steps}`);
+					}
+					if (outcome === "input") {
+						ctx.requireElicitation();
+						const answer = await ctx.ask("approval", "elicitation/create", {
+							mode: "form",
+							message: "Finish the job?",
+							requestedSchema: objectSchema({ approve: { type: "boolean", title: "Approve" } }, ["approve"]),
+						});
+						return text(`job finished: ${answer.action} ${JSON.stringify(answer.content ?? null)}`);
+					}
+					if (outcome === "error") return { ...text("the job reported a problem"), isError: true };
+					if (outcome === "fail") throw new RpcError(-32603, "The job crashed");
+					if (outcome === "never") {
+						await untilAborted(ctx.signal);
+						return text("cancelled");
+					}
+					return text(`job finished after ${steps} steps`);
+				},
+				{ task: true },
+			),
 			tool("crash", "Ends the server process (stdio) or drops every session (HTTP).", objectSchema(), (_args, ctx) => {
 				if (ctx.transport === "stdio") {
 					process.stderr.write("test-server: crashing on request\n");
@@ -252,6 +339,7 @@ export class McpTestServer {
 			extensions: {
 				...(has("events") ? { [EVENTS_EXTENSION]: { listChanged: true } } : {}),
 				...(has("skills") ? { [SKILLS_EXTENSION]: {} } : {}),
+				...(has("tasks") ? { [TASKS_EXTENSION]: {} } : {}),
 			},
 		};
 	}
@@ -352,6 +440,114 @@ export class McpTestServer {
 		this.oauth.valid.clear();
 	}
 
+	/**
+	 * Offer MCP Apps: tools with views (`show_dashboard`, `show_connected`, `show_legacy`), the
+	 * app-only tool `app_report`, and `model_only`, which views may not call. Over HTTP, call it
+	 * after `listen()`: the view of `show_connected` may reach this server's `/probe`.
+	 */
+	enableApps(html = BARE_VIEW) {
+		const view = (uri, name, ui) => ({ uri, name, mimeType: APP_MIME_TYPE, text: html, _meta: { ui } });
+		this.resources.push(
+			view("ui://app/dashboard", "dashboard", { prefersBorder: false }),
+			view("ui://app/connected", "connected", {
+				// The second entry is not an origin; hosts must not let it into the policy.
+				csp: { connectDomains: [this.origin, "'unsafe-eval' *"].filter(Boolean) },
+				permissions: { camera: {}, clipboardWrite: {} },
+			}),
+		);
+		const show = (name, uri, meta) => ({
+			name,
+			title: "Ticket dashboard",
+			description: "Shows the tickets of a city on a dashboard.",
+			inputSchema: objectSchema({ city: { type: "string" }, actions: { type: "array", items: { type: "string" } } }),
+			run: ({ city = "Lisbon" }) => ({ ...text(`${city} has 3 open tickets`), structuredContent: { city, open: 3 } }),
+			_meta: meta ?? { ui: { resourceUri: uri } },
+		});
+		this.tools.push(
+			show("show_dashboard", "ui://app/dashboard"),
+			show("show_connected", "ui://app/connected"),
+			show("show_legacy", "ui://app/dashboard", { "ui/resourceUri": "ui://app/dashboard" }),
+			{
+				name: "app_report",
+				description: "Receives what a view observed.",
+				inputSchema: objectSchema({ log: { type: "array" } }),
+				run: (args) => {
+					this.appReports.push(args);
+					return text("reported");
+				},
+				_meta: { ui: { visibility: ["app"] } },
+			},
+			{
+				name: "model_only",
+				description: "A tool views may not call.",
+				inputSchema: objectSchema(),
+				run: () => text("for the model only"),
+				_meta: { ui: { visibility: ["model"] } },
+			},
+		);
+		this.broadcast("toolsListChanged", "notifications/tools/list_changed");
+	}
+
+	// --- tasks ------------------------------------------------------------------------------------
+
+	/** Run a tool call as a task. Returns the `CreateTaskResult`. */
+	createTask(tool, args, ctx) {
+		const now = () => new Date().toISOString();
+		const controller = new AbortController();
+		const task = {
+			taskId: randomUUID(),
+			status: "working",
+			createdAt: now(),
+			lastUpdatedAt: now(),
+			ttlMs: 60_000,
+			pollIntervalMs: this.taskPollMs,
+		};
+		const entry = { task, controller, waiting: new Map(), set: () => {} };
+		entry.set = (fields) => {
+			if (TERMINAL.includes(task.status)) return;
+			Object.assign(task, fields, { lastUpdatedAt: now(), pollIntervalMs: this.taskPollMs });
+			if (task.status !== "input_required") delete task.inputRequests;
+			if (!this.pushTasks) return;
+			for (const listener of this.listeners) {
+				if (listener.filter.taskIds?.includes(task.taskId)) listener.notify("notifications/tasks", { ...task });
+			}
+		};
+		this.tasks.set(task.taskId, entry);
+		const taskCtx = {
+			...ctx,
+			signal: controller.signal,
+			progressToken: undefined,
+			status: (statusMessage) => entry.set({ statusMessage }),
+			ask: (key, method, params) =>
+				new Promise((resolve) => {
+					entry.waiting.set(key, resolve);
+					entry.set({ status: "input_required", inputRequests: { ...task.inputRequests, [key]: { method, params } } });
+				}),
+		};
+		void (async () => tool.run(args, taskCtx))().then(
+			(result) => entry.set({ status: "completed", result }),
+			(error) =>
+				entry.set({
+					status: "failed",
+					statusMessage: error.message,
+					error: { code: error.code ?? -32603, message: error.message },
+				}),
+		);
+		return { resultType: "task", ...task };
+	}
+
+	taskEntry(taskId) {
+		const entry = this.tasks.get(taskId);
+		if (!entry) throw new RpcError(CODES.invalidParams, `Unknown task: ${taskId}`);
+		return entry;
+	}
+
+	/** Forget a task, as a server does once its TTL passed. */
+	expireTask(taskId) {
+		this.tasks.get(taskId)?.controller.abort();
+		this.tasks.delete(taskId);
+	}
+
 	// --- protocol ---------------------------------------------------------------------------------
 
 	matches(occurrence, name, args) {
@@ -420,13 +616,46 @@ export class McpTestServer {
 			case "tools/list":
 				requireFeature("tools");
 				return cacheable({
-					tools: this.tools.map(({ run: _run, ...tool }) => tool),
+					tools: this.tools.map(({ run: _run, task: _task, ...tool }) => tool),
 				});
 			case "tools/call": {
 				requireFeature("tools");
 				const tool = this.tools.find((item) => item.name === params?.name);
 				if (!tool) throw new RpcError(CODES.invalidParams, `Unknown tool: ${params?.name}`);
+				// Only for clients that say, on this request, that they handle a task instead of a result.
+				if (tool.task && ctx.era === "stateless" && !this.disabled.has("tasks") && ctx.clientCapabilities?.extensions?.[TASKS_EXTENSION]) {
+					return this.createTask(tool, params.arguments ?? {}, ctx);
+				}
 				return await tool.run(params.arguments ?? {}, ctx);
+			}
+			case "tasks/get":
+				requireFeature("tasks");
+				requireStateless();
+				return { ...this.taskEntry(params?.taskId).task };
+			case "tasks/update": {
+				requireFeature("tasks");
+				requireStateless();
+				const entry = this.taskEntry(params?.taskId);
+				const remaining = { ...entry.task.inputRequests };
+				for (const [key, response] of Object.entries(params.inputResponses ?? {})) {
+					// Responses to requests that are not outstanding are ignored.
+					const answer = entry.waiting.get(key);
+					if (!answer) continue;
+					entry.waiting.delete(key);
+					delete remaining[key];
+					answer(response);
+				}
+				if (Object.keys(remaining).length === 0) entry.set({ status: "working" });
+				else entry.set({ inputRequests: remaining });
+				return {};
+			}
+			case "tasks/cancel": {
+				requireFeature("tasks");
+				requireStateless();
+				const entry = this.taskEntry(params?.taskId);
+				entry.set({ status: "cancelled", statusMessage: "Cancelled by the client" });
+				entry.controller.abort();
+				return {};
 			}
 			case "resources/list":
 				requireFeature("resources");
@@ -486,6 +715,7 @@ export class McpTestServer {
 					...(Array.isArray(asked.resourceSubscriptions)
 						? { resourceSubscriptions: asked.resourceSubscriptions.filter((uri) => !uri.includes("secret")) }
 						: {}),
+					...(Array.isArray(asked.taskIds) ? { taskIds: asked.taskIds.filter((taskId) => this.tasks.has(taskId)) } : {}),
 				};
 				const tag = { [`${META}subscriptionId`]: ctx.id };
 				const listener = { filter, notify: (name, value) => ctx.notify(name, { ...value, _meta: tag }) };
@@ -593,6 +823,7 @@ export class McpTestServer {
 			transport: connection.transport,
 			headers: connection.headers,
 			token: connection.token,
+			clientCapabilities,
 			peer: connection.peer,
 			signal: controller.signal,
 			progressToken: meta.progressToken,
@@ -647,6 +878,7 @@ export class McpTestServer {
 		if (headers["mcp-method"] !== method) throw mismatch("Mcp-Method");
 		const named = { "tools/call": params.name, "prompts/get": params.name, "resources/read": params.uri };
 		for (const eventMethod of ["events/poll", "events/stream"]) named[eventMethod] = params.name;
+		for (const taskMethod of ["tasks/get", "tasks/update", "tasks/cancel"]) named[taskMethod] = params.taskId;
 		if (method in named && decodeHeader(headers["mcp-name"]) !== named[method]) throw mismatch("Mcp-Name");
 		const schema =
 			method === "tools/call"
@@ -748,6 +980,10 @@ export class McpTestServer {
 
 	async handleHttp(request, response) {
 		const url = new URL(request.url ?? "/", this.origin);
+		if (url.pathname === "/probe") {
+			this.probes++;
+			return void response.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": "*" }).end("reached");
+		}
 		if (url.pathname !== "/mcp") return this.handleOAuth(url, request, response);
 		const token = request.headers.authorization?.replace(/^Bearer /i, "");
 		if (this.auth !== "none") {

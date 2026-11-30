@@ -82,6 +82,17 @@ export interface McpClientHooks {
 	onClient?: (client: McpClient, connection: McpServerConnection) => void;
 	/** Called once a client connected and its tools are listed. */
 	onConnected?: (client: McpClient, connection: McpServerConnection) => void;
+	/**
+	 * Wraps every tool call of the connection: `next()` sends it. Sees the server's own result, before
+	 * it is converted for the model.
+	 */
+	callTool?: (
+		connection: McpServerConnection,
+		name: string,
+		args: Record<string, unknown>,
+		options: McpRequestOptions,
+		next: () => Promise<CallToolResult>,
+	) => Promise<CallToolResult>;
 }
 
 export type McpTransportFactory = (
@@ -276,6 +287,13 @@ export class McpServerConnection implements McpToolCaller, McpResourceServer {
 	}
 
 	callTool(name: string, args: Record<string, unknown>, options: McpRequestOptions): Promise<CallToolResult> {
+		const next = () => this.withClient((client) => client.callTool(name, args, options));
+		const wrap = this.clientHooks?.callTool;
+		return wrap ? wrap(this, name, args, options, next) : next();
+	}
+
+	/** pi-mcp-next: a tool call that does not go through the `callTool` hook. */
+	callToolDirectly(name: string, args: Record<string, unknown>, options: McpRequestOptions): Promise<CallToolResult> {
 		return this.withClient((client) => client.callTool(name, args, options));
 	}
 

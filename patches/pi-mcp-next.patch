@@ -1,6 +1,6 @@
 --- a/packages/coding-agent/src/extensions/mcp/index.ts
 +++ b/packages/coding-agent/src/extensions/mcp/index.ts
-@@ -61,13 +61,43 @@
+@@ -61,13 +61,52 @@
  } from "./resources.ts";
  import { loadMcpRuntime } from "./runtime.lazy.ts";
  import type * as McpRuntime from "./runtime.ts";
@@ -37,6 +37,15 @@
 +	statusLines?: () => string[];
 +	/** Called once, when the extension loads, with access to its servers. */
 +	bind?: (servers: () => readonly McpServerHandle[]) => void;
++	/**
++	 * The exposure of one tool, given the exposure the config asks for. For tools a server marks as
++	 * not for the model (MCP Apps `visibility`), which stay hidden whatever the config says.
++	 */
++	toolExposure?: (
++		server: string,
++		tool: { name: string; _meta?: Record<string, unknown> },
++		configured: McpExposure,
++	) => McpExposure;
 +}
 +
  export interface McpExtensionOptions {
@@ -45,7 +54,7 @@
  	/** Defaults to reading `mcp.json` from the agent directory and the trusted project. */
  	loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
  	/** Defaults to stdio and streamable HTTP transports built from the server config. */
-@@ -272,11 +302,17 @@
+@@ -272,11 +311,17 @@
  	return [config.command, ...(config.args ?? [])].join(" ");
  }
  
@@ -64,7 +73,18 @@
  		/** Servers from `mcp.json`, which take precedence over registered servers of the same name. */
  		let configuredEntries: McpServerEntry[] = [];
  		let configErrors: string[] = [];
-@@ -570,6 +606,7 @@
+@@ -418,7 +463,9 @@
+ 					server,
+ 					tool,
+ 					name: assignName(tool.name, `${server}\0${tool.name}`),
+-					exposure: getMcpToolExposure(entry.config, tool.name),
++					exposure:
++						options.hooks?.toolExposure?.(server, tool, getMcpToolExposure(entry.config, tool.name)) ??
++						getMcpToolExposure(entry.config, tool.name),
+ 					namespace,
+ 					timeoutMs: connection.timeoutMs,
+ 					getClient: async () => {
+@@ -570,6 +617,7 @@
  				credentials: getCredentials(runtime),
  				providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
  				log: getServerLog(runtime),
@@ -72,7 +92,7 @@
  				onTools: (connection) => {
  					if (isCurrent()) registerTools(connection);
  				},
-@@ -1036,6 +1073,7 @@
+@@ -1036,6 +1084,7 @@
  			});
  			for (const error of configErrors) lines.push(`config error: ${error}`);
  			for (const line of overridden) lines.push(`overridden: ${line}`);
@@ -80,7 +100,7 @@
  			return lines.join("\n");
  		};
  
-@@ -1261,7 +1299,7 @@
+@@ -1261,7 +1310,7 @@
  				const [action, server, ...rest] = prefix.trimStart().split(/\s+/);
  				if (rest.length > 0) return null;
  				if (server === undefined) {
@@ -89,7 +109,7 @@
  						.filter((item) => item.startsWith(action ?? ""))
  						.map((item) => ({ value: `${item} `, label: item }));
  				}
-@@ -1288,6 +1326,10 @@
+@@ -1288,6 +1337,10 @@
  					}
  					return;
  				}
@@ -122,7 +142,7 @@
  	JSON_RPC_ERROR_CODES,
  	type ListResourcesResult,
  	type ListResourceTemplatesResult,
-@@ -73,6 +74,16 @@
+@@ -73,6 +74,27 @@
   */
  type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";
  
@@ -134,12 +154,23 @@
 +	onClient?: (client: McpClient, connection: McpServerConnection) => void;
 +	/** Called once a client connected and its tools are listed. */
 +	onConnected?: (client: McpClient, connection: McpServerConnection) => void;
++	/**
++	 * Wraps every tool call of the connection: `next()` sends it. Sees the server's own result, before
++	 * it is converted for the model.
++	 */
++	callTool?: (
++		connection: McpServerConnection,
++		name: string,
++		args: Record<string, unknown>,
++		options: McpRequestOptions,
++		next: () => Promise<CallToolResult>,
++	) => Promise<CallToolResult>;
 +}
 +
  export type McpTransportFactory = (
  	entry: McpServerEntry,
  	cwd: string,
-@@ -179,6 +190,7 @@
+@@ -179,6 +201,7 @@
  	private readonly onTools: (connection: McpServerConnection) => void;
  	private readonly onChange: ((connection: McpServerConnection) => void) | undefined;
  	private readonly log: McpServerLog | undefined;
@@ -147,7 +178,7 @@
  
  	constructor(options: {
  		entry: McpServerEntry;
-@@ -192,6 +204,8 @@
+@@ -192,6 +215,8 @@
  		onChange?: (connection: McpServerConnection) => void;
  		/** Receives the server's log messages (`notifications/message`). */
  		log?: McpServerLog;
@@ -156,7 +187,7 @@
  	}) {
  		this.entry = options.entry;
  		this.cwd = options.cwd;
-@@ -199,6 +213,7 @@
+@@ -199,6 +224,7 @@
  		this.onTools = options.onTools;
  		this.onChange = options.onChange;
  		this.log = options.log;
@@ -164,7 +195,21 @@
  		const url = this.oauthUrl;
  		const provider = "url" in this.entry.config ? this.entry.config.auth?.provider : undefined;
  		this.authProvider = url
-@@ -401,10 +416,12 @@
+@@ -261,6 +287,13 @@
+ 	}
+ 
+ 	callTool(name: string, args: Record<string, unknown>, options: McpRequestOptions): Promise<CallToolResult> {
++		const next = () => this.withClient((client) => client.callTool(name, args, options));
++		const wrap = this.clientHooks?.callTool;
++		return wrap ? wrap(this, name, args, options, next) : next();
++	}
++
++	/** pi-mcp-next: a tool call that does not go through the `callTool` hook. */
++	callToolDirectly(name: string, args: Record<string, unknown>, options: McpRequestOptions): Promise<CallToolResult> {
+ 		return this.withClient((client) => client.callTool(name, args, options));
+ 	}
+ 
+@@ -401,10 +434,12 @@
  			requestTimeoutMs: this.timeoutMs,
  			...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs: Math.min(connectTimeoutMs, this.timeoutMs) }),
  			roots: [{ uri: pathToFileURL(this.cwd).href, name: basename(this.cwd) }],
@@ -177,7 +222,7 @@
  		// Closing the client fails its pending initialize or discovery requests and closes the transport.
  		// Memoized: a second `client.close()` returns before the first finished closing the transport.
  		let closing: Promise<void> | undefined;
-@@ -434,6 +451,7 @@
+@@ -434,6 +469,7 @@
  			this.error = undefined;
  			this.onTools(this);
  			this.changed();
@@ -187,7 +232,7 @@
  			}
 --- a/packages/mcp/src/client.ts
 +++ b/packages/mcp/src/client.ts
-@@ -107,6 +107,17 @@
+@@ -107,8 +107,35 @@
  	timeoutMs?: number;
  	onProgress?: (progress: ProgressNotification) => void;
  	onExtensionResult?: McpExtensionResultHandler;
@@ -204,8 +249,35 @@
 +	onRequestId?: (id: JsonRpcId) => void;
  }
  
++/**
++ * pi-mcp-next: completes a request whose result has a `resultType` an MCP extension defines, when
++ * finishing it takes other requests instead of sending the same one again (`task` of the tasks
++ * extension, which is polled with `tasks/get`). Resolves to the result the request would have had.
++ */
++export type McpExtensionResultResolver = (
++	/** The whole result, including `resultType`, as the server sent it (unchecked). */
++	result: Record<string, unknown>,
++	context: {
++		method: string;
++		params: Record<string, unknown> | undefined;
++		signal: AbortSignal;
++		options: McpRequestOptions;
++	},
++) => Promise<unknown>;
++
  /** An open `subscriptions/listen` stream of a server on the stateless revision. */
-@@ -444,7 +455,7 @@
+ export interface McpSubscription {
+ 	/** The notification types the server agreed to send. */
+@@ -284,6 +311,8 @@
+ 	private progressRequests = new Map<JsonRpcId, JsonRpcId>();
+ 	private incoming = new Map<JsonRpcId, AbortController>();
+ 	private requestHandlers = new Map<string, RequestHandler>();
++	/** pi-mcp-next: resolvers of extension result types, by `resultType`. */
++	private resultResolvers = new Map<string, McpExtensionResultResolver>();
+ 	private notificationListeners = new Map<string, Set<NotificationListener>>();
+ 	private errorListeners = new Set<ErrorListener>();
+ 	private closeListeners = new Set<CloseListener>();
+@@ -444,7 +473,7 @@
  		params?: Record<string, unknown>,
  		options: McpRequestOptions = {},
  	): Promise<Result> {
@@ -214,7 +286,25 @@
  	}
  
  	notify(method: string, params?: Record<string, unknown>): Promise<void> {
-@@ -685,12 +696,13 @@
+@@ -462,6 +491,17 @@
+ 		};
+ 	}
+ 
++	/**
++	 * pi-mcp-next: complete requests whose result has the extension result type `resultType` with
++	 * `resolver`. A request's own `onExtensionResult` takes precedence.
++	 */
++	setExtensionResultResolver(resultType: string, resolver: McpExtensionResultResolver): () => void {
++		this.resultResolvers.set(resultType, resolver);
++		return () => {
++			if (this.resultResolvers.get(resultType) === resolver) this.resultResolvers.delete(resultType);
++		};
++	}
++
+ 	onNotification(method: string, listener: NotificationListener): () => void {
+ 		const listeners = this.notificationListeners.get(method) ?? new Set<NotificationListener>();
+ 		this.notificationListeners.set(method, listeners);
+@@ -685,14 +725,20 @@
  		options: McpRequestOptions,
  		headers?: Record<string, string>,
  	): Promise<unknown> {
@@ -229,4 +319,24 @@
 +				await this.requestInternal(method, { ...params, ...input }, options, false, send),
  			);
  			if (result.kind === "complete") return result.result;
++			if (result.kind === "extension" && !options.onExtensionResult) {
++				const resolver = this.resultResolvers.get(result.resultType);
++				const signal = options.signal ?? new AbortController().signal;
++				if (resolver) return resolver(result.result, { method, params, signal, options });
++			}
  			if (round + 1 >= MAX_INPUT_ROUNDS) {
+ 				throw new Error(`MCP ${method} still asks for input after ${MAX_INPUT_ROUNDS} rounds`);
+ 			}
+@@ -719,7 +765,11 @@
+ 		};
+ 	}
+ 
+-	private async answerInputRequests(
++	/**
++	 * Answer input requests with the handlers of their methods. pi-mcp-next: public, since extensions
++	 * carry input requests outside of results too (tasks in `input_required`).
++	 */
++	async answerInputRequests(
+ 		requests: Record<string, InputRequest>,
+ 		signal: AbortSignal,
+ 	): Promise<Record<string, unknown>> {

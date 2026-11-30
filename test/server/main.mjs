@@ -2,7 +2,7 @@
 // Run the test MCP server on its own.
 //
 //   node test/server/main.mjs --stdio [--mode legacy|stateless|dual] [--exit-on-initialize]
-//   node test/server/main.mjs [--port 8931] [--mode ...] [--auth oauth|bearer:<token>]
+//   node test/server/main.mjs [--port 8931] [--mode ...] [--auth oauth|bearer:<token>] [--apps] [--push-tasks]
 //
 // Over HTTP, POST /control {"action": "emitEvent", "args": ["ticket.created", {"title": "x"}, {"project": "a"}]}
 // calls a control method of the server (emitEvent, addTool, removeTool, updateResource, expireEvents,
@@ -21,6 +21,8 @@ const { values } = parseArgs({
 		"exit-on-initialize": { type: "boolean", default: false },
 		"stderr-banner": { type: "string" },
 		fail: { type: "boolean", default: false },
+		apps: { type: "boolean", default: false },
+		"push-tasks": { type: "boolean", default: false },
 	},
 });
 
@@ -46,9 +48,12 @@ const CONTROLS = new Set([
 	"dropStreams",
 	"dropSessions",
 	"expireAccessTokens",
+	"expireTask",
 ]);
 
+server.pushTasks = values["push-tasks"];
 if (values.stdio) {
+	if (values.apps) server.enableApps();
 	await server.serveStdio();
 } else {
 	const handle = server.handleHttp.bind(server);
@@ -62,6 +67,7 @@ if (values.stdio) {
 		response.writeHead(200, { "content-type": "application/json" }).end(`${JSON.stringify(result ?? null)}\n`);
 	};
 	const url = await server.listen(Number(values.port));
+	if (values.apps) server.enableApps();
 	console.log(`MCP test server (${values.mode}, auth: ${values.auth}) at ${url}`);
 	console.log(`Control: curl -X POST ${server.origin}/control -d '{"action":"emitEvent","args":["ticket.created",{"title":"hello"},{"project":"alpha"}]}'`);
 }

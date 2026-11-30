@@ -296,6 +296,9 @@ export class Pi {
 			TMPDIR: process.env.TMPDIR ?? tmpdir(),
 			PI_OFFLINE: "1",
 			PI_MCP_EVENTS_MIN_POLL_MS: "20",
+			// Views are opened by tests that want one, with a headless browser.
+			PI_MCP_APPS: "manual",
+			PI_MCP_APPS_DOWNLOAD_DIR: join(this.dir, "downloads"),
 			PI_MCP_E2E_BUS_LOG: join(this.dir, "bus.jsonl"),
 			...options.env,
 		};
@@ -544,6 +547,30 @@ export class Pi {
 // --- per-test bookkeeping -----------------------------------------------------------------------
 
 const cleanups: (() => Promise<unknown>)[] = [];
+
+/** A Chromium to show MCP App views with: `PI_MCP_E2E_BROWSER`, or one on the PATH. */
+export const BROWSER: string | undefined =
+	process.env.PI_MCP_E2E_BROWSER ??
+	["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"]
+		.flatMap((name) => (process.env.PATH ?? "").split(":").map((directory) => join(directory, name)))
+		.find((path) => existsSync(path));
+
+/** Open a page as the user's browser would, headless; closed by {@link cleanup}. */
+export function openInBrowser(url: string): void {
+	if (!BROWSER) throw new Error("No Chromium found. Set PI_MCP_E2E_BROWSER.");
+	const profile = mkdtempSync(join(tmpdir(), "pi-mcp-e2e-browser-"));
+	const child = spawn(
+		BROWSER,
+		["--headless=new", "--no-first-run", "--disable-gpu", "--disable-extensions", `--user-data-dir=${profile}`, url],
+		{ stdio: "ignore" },
+	);
+	cleanups.push(async () => {
+		const exited = new Promise((resolve) => child.once("exit", resolve));
+		child.kill("SIGKILL");
+		if (child.exitCode === null && child.signalCode === null) await exited;
+		rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+	});
+}
 
 /** Start the MCP test server over HTTP; closed by {@link cleanup}. */
 export async function startServer(options: ConstructorParameters<typeof McpTestServer>[0] = {}): Promise<McpTestServer & { url: string }> {

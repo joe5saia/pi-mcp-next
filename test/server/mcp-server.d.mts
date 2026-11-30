@@ -2,6 +2,9 @@ export declare const LEGACY_VERSION: string;
 export declare const STATELESS_VERSION: string;
 export declare const EVENTS_EXTENSION: string;
 export declare const SKILLS_EXTENSION: string;
+export declare const TASKS_EXTENSION: string;
+export declare const APP_MIME_TYPE: string;
+export declare const BARE_VIEW: string;
 export declare const TINY_PNG: string;
 
 export interface ReceivedRequest {
@@ -27,7 +30,7 @@ export interface McpTestServerOptions {
 	name?: string;
 	instructions?: string;
 	exitOnInitialize?: boolean;
-	/** Capabilities to leave out: tools, resources, prompts, events, skills, listen. */
+	/** Capabilities to leave out: tools, resources, prompts, events, skills, tasks, listen. */
 	disable?: string[];
 }
 
@@ -68,4 +71,11 @@ export declare class McpTestServer {
 	close(): Promise<void>;
 	serveStdio(): Promise<void>;
 	dispatch(method: string, ...rest: any[]): Promise<any>;
+	tasks: Map<string, { task: Record<string, any>; controller: AbortController }>;
+	pushTasks: boolean;
+	taskPollMs: number;
+	appReports: Record<string, any>[];
+	probes: number;
+	enableApps(html?: string): void;
+	expireTask(taskId: string): void;
 }

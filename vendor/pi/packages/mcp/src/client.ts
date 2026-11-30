@@ -120,6 +120,22 @@ export interface McpRequestOptions {
 	onRequestId?: (id: JsonRpcId) => void;
 }
 
+/**
+ * pi-mcp-next: completes a request whose result has a `resultType` an MCP extension defines, when
+ * finishing it takes other requests instead of sending the same one again (`task` of the tasks
+ * extension, which is polled with `tasks/get`). Resolves to the result the request would have had.
+ */
+export type McpExtensionResultResolver = (
+	/** The whole result, including `resultType`, as the server sent it (unchecked). */
+	result: Record<string, unknown>,
+	context: {
+		method: string;
+		params: Record<string, unknown> | undefined;
+		signal: AbortSignal;
+		options: McpRequestOptions;
+	},
+) => Promise<unknown>;
+
 /** An open `subscriptions/listen` stream of a server on the stateless revision. */
 export interface McpSubscription {
 	/** The notification types the server agreed to send. */
@@ -295,6 +311,8 @@ export class McpClient {
 	private progressRequests = new Map<JsonRpcId, JsonRpcId>();
 	private incoming = new Map<JsonRpcId, AbortController>();
 	private requestHandlers = new Map<string, RequestHandler>();
+	/** pi-mcp-next: resolvers of extension result types, by `resultType`. */
+	private resultResolvers = new Map<string, McpExtensionResultResolver>();
 	private notificationListeners = new Map<string, Set<NotificationListener>>();
 	private errorListeners = new Set<ErrorListener>();
 	private closeListeners = new Set<CloseListener>();
@@ -470,6 +488,17 @@ export class McpClient {
 		this.requestHandlers.set(method, handler);
 		return () => {
 			if (this.requestHandlers.get(method) === handler) this.requestHandlers.delete(method);
+		};
+	}
+
+	/**
+	 * pi-mcp-next: complete requests whose result has the extension result type `resultType` with
+	 * `resolver`. A request's own `onExtensionResult` takes precedence.
+	 */
+	setExtensionResultResolver(resultType: string, resolver: McpExtensionResultResolver): () => void {
+		this.resultResolvers.set(resultType, resolver);
+		return () => {
+			if (this.resultResolvers.get(resultType) === resolver) this.resultResolvers.delete(resultType);
 		};
 	}
 
@@ -705,6 +734,11 @@ export class McpClient {
 				await this.requestInternal(method, { ...params, ...input }, options, false, send),
 			);
 			if (result.kind === "complete") return result.result;
+			if (result.kind === "extension" && !options.onExtensionResult) {
+				const resolver = this.resultResolvers.get(result.resultType);
+				const signal = options.signal ?? new AbortController().signal;
+				if (resolver) return resolver(result.result, { method, params, signal, options });
+			}
 			if (round + 1 >= MAX_INPUT_ROUNDS) {
 				throw new Error(`MCP ${method} still asks for input after ${MAX_INPUT_ROUNDS} rounds`);
 			}
@@ -731,7 +765,11 @@ export class McpClient {
 		};
 	}
 
-	private async answerInputRequests(
+	/**
+	 * Answer input requests with the handlers of their methods. pi-mcp-next: public, since extensions
+	 * carry input requests outside of results too (tasks in `input_required`).
+	 */
+	async answerInputRequests(
 		requests: Record<string, InputRequest>,
 		signal: AbortSignal,
 	): Promise<Record<string, unknown>> {

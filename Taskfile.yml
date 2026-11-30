@@ -64,10 +64,10 @@ tasks:
       - node scripts/sync-upstream.mjs {{.CLI_ARGS}}
 
   patch:
-    desc: Rewrite patches/pi-mcp-next.patch from the edits made to vendor/pi, then apply it again
+    desc: Rewrite patches/pi-mcp-next.patch from the edits made to vendor/pi, then apply it again (same baseline commit)
     cmds:
       - node scripts/sync-upstream.mjs --make-patch pi-mcp-next
-      - node scripts/sync-upstream.mjs
+      - node scripts/sync-upstream.mjs --same-commit
 
   test-server:
     desc: "Start the local MCP test server (options after --, such as --port 8931 --mode dual)"

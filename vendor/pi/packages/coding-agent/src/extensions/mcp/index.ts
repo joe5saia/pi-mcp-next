@@ -93,6 +93,15 @@ export interface McpExtensionHooks {
 	statusLines?: () => string[];
 	/** Called once, when the extension loads, with access to its servers. */
 	bind?: (servers: () => readonly McpServerHandle[]) => void;
+	/**
+	 * The exposure of one tool, given the exposure the config asks for. For tools a server marks as
+	 * not for the model (MCP Apps `visibility`), which stay hidden whatever the config says.
+	 */
+	toolExposure?: (
+		server: string,
+		tool: { name: string; _meta?: Record<string, unknown> },
+		configured: McpExposure,
+	) => McpExposure;
 }
 
 export interface McpExtensionOptions {
@@ -454,7 +463,9 @@ export function createMcpExtension(options: McpExtensionOptions = {}): Extension
 					server,
 					tool,
 					name: assignName(tool.name, `${server}\0${tool.name}`),
-					exposure: getMcpToolExposure(entry.config, tool.name),
+					exposure:
+						options.hooks?.toolExposure?.(server, tool, getMcpToolExposure(entry.config, tool.name)) ??
+						getMcpToolExposure(entry.config, tool.name),
 					namespace,
 					timeoutMs: connection.timeoutMs,
 					getClient: async () => {

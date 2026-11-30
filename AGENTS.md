@@ -47,7 +47,7 @@ All workflows are tasks in `Taskfile.yml`. `package.json` has no scripts. `task`
 | `task test:conformance` | The official MCP client conformance suite (downloads it with `npx`; needs network) |
 | `task ci` | `check`, `test`, and `test:e2e:builtin`. **Run this before finishing any change** |
 | `task sync` | Vendor pi again and apply `patches/` |
-| `task patch` | Rewrite the patch from edits made to `vendor/pi`, then apply it again |
+| `task patch` | Rewrite the patch from edits made to `vendor/pi`, then apply it again on the same baseline commit |
 | `task test-server` | Start the local MCP test server for manual testing |
 
 Run one test file or filter: `task test:e2e -- test/e2e/next/events.test.ts` or `task test:e2e -- -t "resumes from its checkpoint"`.
@@ -59,6 +59,12 @@ extension.ts            entry point pi loads (package.json "pi.extensions"); hon
 src/                    the layer on top of the baseline
   index.ts              wires the layer into upstream's extension: commands, catalog tool, watches
   events.ts             MCP Events: discovery, poll loop, push stream, retries, cursor
+  tasks.ts              MCP Tasks: polls tasks to their result, tasks/update, tasks/cancel, the task file
+  apps/host.ts          MCP Apps host: one view per tool call, the view's JSON-RPC, consent
+  apps/server.ts        loopback web server of the views: host page and sandbox, on two origins
+  apps/meta.ts          `_meta.ui` of tools and resources, and the view's content security policy
+  apps/styles.ts        the standardized style variables given to views
+  apps/assets/          browser files (plain JS and CSS, served as they are; no build step)
   checkpoint.ts         per-subscription cursor files
   elicitation.ts        answers elicitation requests with pi's dialogs
   skills.ts             read-only Skills over MCP
@@ -120,10 +126,12 @@ Upstream's extension provides configuration (`mcp.json`), connections over stdio
 - **Elicitation**, form and URL, answered through pi's dialogs on both protocol eras. Declared only when the session has a UI.
 - **Resource watches**: `/mcp resource <server> <uri>`.
 - **The `mcp_next_catalog` tool**: `discover`, prompts, completions, `events/list`, `events/inbox`, and read-only Skills over MCP (`skills/list`, `skills/get`, `skills/preview`, `resources/directory/read`).
-- **Event bus topics** on `pi.events` for other extensions: `mcp-next:event`, `mcp-next:gap`, `mcp-next:warning`, `mcp-next:notification`.
+- **MCP Tasks** (`io.modelcontextprotocol/tasks`, spec `2026-07-28`). A `tools/call` that returns `resultType: "task"` is completed inside the client: `tasks/get` polling (plus pushed `notifications/tasks`), `tasks/update` for input requests, `tasks/cancel` on abort. Callers of `callTool()` see only the final result. Commands `/mcp tasks`, `/mcp task`, `/mcp task-cancel`; catalog method `tasks/get`. Task IDs and statuses are kept in `<agent dir>/mcp-next-tasks.json`. Only on `2026-07-28` connections.
+- **MCP Apps** (`io.modelcontextprotocol/ui`, spec `2026-01-26`). A tool with `_meta.ui.resourceUri` gets a view: its `ui://` HTML shown in the user's browser inside a sandbox proxy frame, talking JSON-RPC to `src/apps/host.ts` through a loopback web server. Commands `/mcp apps`, `/mcp app`, `/mcp app-close`. `PI_MCP_APPS` is `auto` (default), `manual` or `off`; without a UI it is `off` and the extension is not declared. Tools without `model` in `visibility` are forced to `hidden` exposure.
+- **Event bus topics** on `pi.events` for other extensions: `mcp-next:event`, `mcp-next:gap`, `mcp-next:warning`, `mcp-next:notification`, `mcp-next:app` (a view was loaded, with its CSP), `mcp-next:app-log`.
 - **`mcp-next.json`**: servers from the earlier version's config file are still read, with `direct` exposure.
 
-The layer reaches upstream through the hooks the patch adds (`McpExtensionHooks` in the vendored `index.ts`, `McpClientHooks` in `runtime.ts`): client capabilities, per-client setup, `/mcp` subcommands, status lines, and access to the server list. The patch also lets `McpClient.request()` take HTTP headers and report the request id, which Events needs.
+The layer reaches upstream through the hooks the patch adds (`McpExtensionHooks` in the vendored `index.ts`, `McpClientHooks` in `runtime.ts`): client capabilities, per-client setup, a wrapper around tool calls (`callTool`, which Apps uses; `callToolDirectly` bypasses it), `/mcp` subcommands, status lines, a per-tool exposure override (`toolExposure`), and access to the server list. In `McpClient`, the patch lets `request()` take HTTP headers and report the request id (Events), adds `setExtensionResultResolver()` (Tasks completes `resultType: "task"` with it), and makes `answerInputRequests()` public.
 
 Invariants to keep:
 
@@ -131,6 +139,11 @@ Invariants to keep:
 - No `events/*` or `skills/*` request goes to a server that has not advertised the extension.
 - The model cannot set `_meta` through `mcp_next_catalog`.
 - Elicitation is answered only by an explicit user action, and URLs are shown, never opened.
+- A view is hostile content of its server. It never shares an origin with the host page, loads nothing its resource did not declare (`viewCsp` in `apps/meta.ts`), and gets no camera, microphone or geolocation.
+- What a view sends out of the sandbox (chat message, link, file) needs the user's confirmation each time. Its model-context updates reach the model only with the user's next prompt, labelled as untrusted.
+- A view calls only tools of its own server whose `visibility` includes `app`, and such calls get no view of their own.
+- The view web server listens on `127.0.0.1` only and checks the view's token, `Host` and `Origin` on every request.
+- Tasks are cancelled with `tasks/cancel`, never `notifications/cancelled`, and each input request of a task is answered once.
 
 ## Tests
 
@@ -145,7 +158,7 @@ Each test starts three real things in a temporary directory and mocks nothing in
 
 - **pi** as a child process in RPC mode (`pi --mode rpc`), with its own agent directory, `HOME` and environment.
 - **A scripted model**: a local OpenAI-compatible HTTP endpoint. The test queues what the model answers (`say(...)`, `call(tool, args)`, `script(code)` for codemode) and reads what pi sent it (declared tools, system prompt, tool results).
-- **The MCP test server** from `test/server/mcp-server.mjs`, over HTTP in the test process or over stdio as a child of pi. It speaks the handshake revisions (`legacy`), `2026-07-28` (`stateless`), or both (`dual`), and offers tools, resources, prompts, OAuth, Events and Skills. Tests drive it (`emitEvent`, `addTool`, `dropSessions`, `failNext`, ...) and inspect `server.requests`.
+- **The MCP test server** from `test/server/mcp-server.mjs`, over HTTP in the test process or over stdio as a child of pi. It speaks the handshake revisions (`legacy`), `2026-07-28` (`stateless`), or both (`dual`), and offers tools, resources, prompts, OAuth, Events, Skills, Tasks (the `long_job` tool) and, after `enableApps()`, Apps. Tests drive it (`emitEvent`, `addTool`, `dropSessions`, `failNext`, `expireTask`, ...) and inspect `server.requests`.
 
 `test/e2e/harness.ts` holds all of this: `startPi`, `startServer`, `stdioServer`, `cleanup`, and the `Pi` class (`prompt`, `command`, `status`, `untilConnected`, `untilNotified`, `notifications`, `dialogs`, `toolCalls`, `busEvents`). Dialogs are answered by the test's `onDialog`. Fixture extensions in `test/e2e/fixtures/` stand in for other extensions a user has.
 
@@ -153,6 +166,8 @@ The suite has two halves:
 
 - **`test/e2e/baseline/`** describes pi's existing MCP behavior. It must pass against this extension (`task test:e2e`) **and** against pi's own built-in support (`task test:e2e:builtin`). That is what makes it a regression suite: a baseline test that only passes against this extension describes the wrong thing. `stateless.test.ts` is skipped against the pinned release's built-in when it predates `2026-07-28`; `PI_MCP_E2E_STATELESS=1` runs it anyway.
 - **`test/e2e/next/`** covers what the layer adds, and is skipped for the built-in target.
+
+The MCP Apps tests (`next/apps.test.ts`) load views in a real headless Chromium with `openInBrowser(url)`: `chromium` on the `PATH` or `PI_MCP_E2E_BROWSER`. Without a browser, the tests that need one are skipped, so check the skip count. The harness replaces `xdg-open` with a recorder (`pi.openedUrls`) and sets `PI_MCP_APPS=manual`, so a view opens only when a test runs `/mcp app`. Views come from `test/e2e/fixtures/sdk-view.ts` (built on the official `@modelcontextprotocol/ext-apps` SDK, a dev dependency, to prove interoperability) and `BARE_VIEW` in the test server (no SDK). Both report what they saw through the app-only tool `app_report`, read from `server.appReports`.
 
 Environment variables: `PI_MCP_E2E_TARGET=builtin` selects the built-in; `PI_MCP_E2E_PI=/path/to/pi` runs another pi, such as an installed binary; `PI_MCP_EVENTS_MIN_POLL_MS` lowers the poll floor (the harness sets 20).
 

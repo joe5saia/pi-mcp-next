@@ -119,7 +119,11 @@ describe.skipIf(TARGET === "builtin")("elicitation", () => {
 		const capabilities = server.requests.slice(before).find((request) => request.method === "tools/list")?.params._meta[
 			`${META}clientCapabilities`
 		];
-		expect(capabilities.extensions).toEqual({ "io.modelcontextprotocol/events": {} });
+		// Nor MCP Apps: a view needs a user to look at it.
+		expect(capabilities.extensions).toEqual({
+			"io.modelcontextprotocol/events": {},
+			"io.modelcontextprotocol/tasks": {},
+		});
 		expect(capabilities.elicitation).toBeUndefined();
 		// The server says what is missing instead of waiting for an answer nobody gives.
 		expect(pi.model.toolResults.at(-1)).toContain("Missing required client capability: elicitation");

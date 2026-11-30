@@ -36,10 +36,10 @@
 		"packages/coding-agent/src/utils/shell.ts"
 	],
 	"patched": {
-		"packages/coding-agent/src/extensions/mcp/index.ts": "e67d1bb73ded371ab5abbb4597b372f65ebd798d249b83d63063a0f5bb769325",
+		"packages/coding-agent/src/extensions/mcp/index.ts": "d9ba7c3d3624b0977cead3cf002cc11d2313811e812d1410abca6e4fdf5e473e",
 		"packages/coding-agent/src/extensions/mcp/oauth.ts": "28f16e3616b7aac7958fa0d616b47648e1a60dfa694263603fedbf2f10228b87",
-		"packages/coding-agent/src/extensions/mcp/runtime.ts": "a19d4a961b104eb45c3686786f4a8762fdf2f4963db26ddf81c160bac3145f4c",
-		"packages/mcp/src/client.ts": "409bbd655b471c68e0aeb959b94b1d639ab2a9d570d6a9c0a3c1eb4f9c396401"
+		"packages/coding-agent/src/extensions/mcp/runtime.ts": "18f7b2cc4b7302ccc1a167b016d965599d09c831338b074d001d19e2021730ec",
+		"packages/mcp/src/client.ts": "56475bdf6e7695d5037d6ef9be760797e7f7618ea637553aad6167b85360072d"
 	},
 	"files": {
 		"LICENSE": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7",

@@ -33,7 +33,7 @@ describe.skipIf(TARGET === "builtin")("MCP Events", () => {
 	it("declares the extension to servers with every request", async () => {
 		const { server } = await setup();
 		for (const request of server.requests.filter((item) => item.era === "stateless")) {
-			expect(request.params._meta[`${META}clientCapabilities`].extensions, request.method).toEqual({ [EVENTS]: {} });
+			expect(request.params._meta[`${META}clientCapabilities`].extensions, request.method).toMatchObject({ [EVENTS]: {} });
 		}
 	});
 
