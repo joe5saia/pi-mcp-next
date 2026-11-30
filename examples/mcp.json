@@ -1,0 +1,9 @@
+{
+	"mcpServers": {
+		"pecia": {
+			"url": "https://pecia.joesaia.trade/mcp",
+			"exposure": "direct",
+			"oauth": { "scope": "wiki:read wiki:write" }
+		}
+	}
+}

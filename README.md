@@ -1,0 +1,143 @@
+# pi-mcp-next
+
+A [pi](https://github.com/earendil-works/pi) extension that replaces pi's built-in MCP support with the same code from pi's `main` branch, plus a layer for what that code does not do yet.
+
+- **Baseline:** pi's MCP client (`packages/mcp`) and its built-in MCP extension (`packages/coding-agent/src/extensions/mcp`), vendored unchanged from the commit named in `vendor/pi/UPSTREAM.json`. That includes MCP `2026-07-28` (the stateless revision), which pi 1.7.0 does not have.
+- **On top** (`src/`): MCP Events, elicitation, watches of single resources, and the `mcp_next_catalog` tool for prompts, completions, event types, and read-only Skills over MCP.
+
+Everything pi documents for MCP works as documented: `mcp.json`, project overrides, exposure, OAuth, `/mcp`, the resource tools. See pi's `docs/mcp.md`.
+
+## Install
+
+Needs Node 22.19 or later and pi 1.7.0 or later.
+
+```sh
+npm ci
+pi install "$PWD"
+```
+
+The extension registers `/mcp`, so pi leaves its built-in MCP extension out and warns about that at every start. To silence the warning, turn the built-in off in `~/.pi/agent/settings.json`:
+
+```json
+{ "extensions": ["-builtin:mcp"] }
+```
+
+Remove that line again when you remove this package. `pi --no-mcp` turns this extension off for one run, as it does the built-in.
+
+Shell commands (`pi mcp add`, `pi mcp list`, `pi mcp login`) do not load extensions and keep using the pi release's own client. They read and write the same `mcp.json` and `mcp-auth.json`.
+
+## Changes from pi-mcp-next 0.2
+
+Version 0.2 was a separate client beside pi's. This version is pi's client.
+
+| 0.2 | Now |
+|---|---|
+| `/mcp-next status`, `login`, `reconnect` | `/mcp`, `/mcp login`, `/mcp reconnect` |
+| `/mcp-next events`, `watch`, `resource`, `stop`, `inbox` | `/mcp events`, `/mcp watch`, `/mcp resource`, `/mcp stop`, `/mcp inbox` |
+| Tools named `mcp__next_<server>__<tool>` | `mcp__<server>__<tool>` |
+| Servers in `mcp-next.json` | Servers in `mcp.json`. `mcp-next.json` is still read; move its entries when convenient |
+| Credentials in memory, sign-in at every start | Credentials in `~/.pi/agent/mcp-auth.json`, as pi stores them |
+| `mcp_next_catalog` reads resources | pi's `read_mcp_resource` and `list_mcp_resources` do |
+| Tries `2026-07-28` first | Sends `initialize` first, as pi does (see below) |
+
+Servers from `mcp-next.json` keep `"exposure": "direct"`, which is how 0.2 declared tools. A server of the same name in `mcp.json` wins.
+
+### Protocol version
+
+pi starts every connection with `initialize` and uses `2026-07-28` only for servers that reject it. A server that speaks both revisions therefore stays on the earlier one, where MCP Events does not exist. Select the stateless revision for such a server:
+
+```json
+{ "mcpServers": { "pecia": { "url": "https://pecia.joesaia.trade/mcp", "protocol": "2026-07-28" } } }
+```
+
+`/mcp events <server>` says so when this is the reason it cannot list events.
+
+## MCP Events
+
+[MCP Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) is in beta. The extension declares it to every server and uses it only with servers on `2026-07-28` that advertise it.
+
+```text
+/mcp events <server>                      list event types and their arguments
+/mcp watch <server> <event> [JSON]        subscribe; arguments are checked against the event's schema
+/mcp watches                              list watches (also shown by /mcp outside the TUI)
+/mcp stop <watch>                         end a watch
+/mcp inbox                                the last events received
+```
+
+A watch polls (`events/poll`) when the event type offers it and otherwise holds an `events/stream` request open. Webhook-only event types can be listed but not watched: pi has no public callback endpoint.
+
+- **Resumption.** The server's cursor and the last 256 event IDs are stored in `~/.pi/agent/mcp-next-cursors/`, one private file per session, server, event and arguments. Neither payloads nor arguments are written there. Starting the same watch again in the same session continues from the cursor.
+- **Failures.** A watch tries again after 1, 5 and 30 seconds, from its cursor, and stops after that. It stops at once when the server refuses or terminates the subscription. A push stream that sends nothing for three heartbeat intervals is opened again.
+- **Gaps.** When the server reports that it could not serve from the stored position (`truncated`), the watch says that events may have been skipped and goes on.
+- **Events are untrusted data.** An event shows a notification, enters the inbox, and is published on pi's event bus. It never starts a model turn or calls a tool. The model reads the inbox with `mcp_next_catalog` (`events/inbox`) when asked.
+
+Other extensions listen on `pi.events`:
+
+| Topic | Payload |
+|---|---|
+| `mcp-next:event` | `{ server, watch, name, eventId, timestamp, data }` |
+| `mcp-next:gap` | `{ server, watch, name }` |
+| `mcp-next:warning` | `{ server, watch, name, message }` |
+| `mcp-next:notification` | `{ server, method, params? }` for resource updates and prompt, resource and event-type list changes |
+
+## Elicitation
+
+Tools that ask the user for input work in interactive and RPC sessions, on both protocol eras. Form requests ask once whether to share, then field by field; URL requests show the URL and never open it. Only `https` URLs without credentials are shown. Print and JSON modes do not declare elicitation, so servers fail such calls instead of waiting.
+
+## Resource watches
+
+`/mcp resource <server> <uri>` subscribes to one resource (`resources/subscribe`, or a `subscriptions/listen` stream on `2026-07-28`) and notifies when it changes.
+
+## mcp_next_catalog
+
+One tool, declared when a server has `direct` exposure and reachable from codemode scripts otherwise. `method` is one of:
+
+- `discover`: protocol version, server info, capabilities, instructions
+- `prompts/list`, `prompts/get`, `completion/complete`
+- `events/list`, `events/inbox`
+- `skills/list`, `skills/get`, `skills/preview`, `resources/directory/read` ([Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)): read-only. `skills/preview` returns one text file of a skill after checking it against the size and SHA-256 the server lists, and `SKILL.md` against the entry's frontmatter. Nothing is installed or activated.
+
+## Not implemented
+
+Webhook event delivery, sampling, MCP Apps, Tasks, and the legacy HTTP+SSE transport.
+
+## Layout
+
+```text
+extension.ts            entry point pi loads
+src/                    the layer on top: events, elicitation, skills, catalog, commands
+vendor/pi/              files of the pi repository at one commit, plus shims (see vendor/pi/README.md)
+patches/                the changes made to vendored files: hooks the layer uses
+packages/pi-mcp/        makes vendor/pi/packages/mcp importable as @earendil-works/pi-mcp
+test/server/            a local MCP test server (HTTP and stdio, both protocol eras, OAuth, Events, Skills)
+test/e2e/               end-to-end tests
+```
+
+The patch adds extension points and changes no behavior: client capabilities and per-client setup in `runtime.ts`, `/mcp` subcommands and status lines in `index.ts`, and request headers and the request id in `client.ts`. Upstream's own tests pass with it applied.
+
+### Update the baseline
+
+```sh
+npm run sync -- --fetch        # vendor origin/main of ~/Projects/pi and apply patches/
+npm run check && npm test
+```
+
+`npm run sync -- --repo <checkout> --ref <ref>` picks another checkout or commit. When a patch no longer applies, fix the vendored file by hand and run `node scripts/sync-upstream.mjs --make-patch pi-mcp-next`.
+
+## Tests
+
+```sh
+npm test                    # upstream's suites, then the end-to-end suite
+npm run test:upstream       # pi-mcp's and the coding agent's MCP tests, unchanged, against vendor/pi
+npm run test:e2e            # this extension in a real pi process
+npm run test:e2e:builtin    # the same baseline tests against the built-in MCP support of the pi release
+npm run test:conformance    # the official MCP client conformance suite (downloads it with npx)
+npm run check               # vendor/pi matches UPSTREAM.json; types
+```
+
+The end-to-end tests start `pi --mode rpc` with a scripted model behind a local OpenAI-compatible endpoint and the MCP server in `test/server/`. They assert on what the model is sent, what the user is shown, and what the MCP server received. No network, credentials, or files outside a temporary directory.
+
+- `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. `stateless.test.ts` is skipped against the 1.7.0 built-in, which predates `2026-07-28`.
+- `test/e2e/next/` covers what this package adds.
+
+`PI_MCP_E2E_PI=/path/to/pi` runs the suite against another pi, such as an installed binary. `npm run test-server` starts the test server on its own for manual testing.

@@ -1,0 +1,232 @@
+--- a/packages/coding-agent/src/extensions/mcp/index.ts
++++ b/packages/coding-agent/src/extensions/mcp/index.ts
+@@ -61,13 +61,43 @@
+ } from "./resources.ts";
+ import { loadMcpRuntime } from "./runtime.lazy.ts";
+ import type * as McpRuntime from "./runtime.ts";
+-import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
++import type { McpClientHooks, McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
+ import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails } from "./tools.ts";
+ import { type McpMenu, type McpUi, showMcpManager } from "./ui.ts";
+ 
+ export type { McpTransportFactory } from "./runtime.ts";
+ 
++/** pi-mcp-next: a `/mcp <name> ...` subcommand added by a layer on top of this extension. */
++export interface McpSubcommand {
++	/** Shown in the usage line, for example `watch <server> <event> [arguments]`. */
++	usage: string;
++	/** `args` is the command line after the subcommand's name. */
++	handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
++}
++
++/** pi-mcp-next: a server as layers on top of this extension see it. */
++export interface McpServerHandle {
++	readonly entry: McpServerEntry;
++	/** Undefined while the server is disabled or its connection has not been created yet. */
++	readonly connection?: McpServerConnection;
++	/** Settles when the latest connection attempt connected or failed. */
++	readonly ready?: Promise<void>;
++}
++
++/** pi-mcp-next: how a layer on top of this extension extends it. Not part of upstream. */
++export interface McpExtensionHooks {
++	client?: McpClientHooks;
++	/** Subcommands of `/mcp`, by name. */
++	commands?: Record<string, McpSubcommand>;
++	/** Lines appended to the plain `/mcp` status. */
++	statusLines?: () => string[];
++	/** Called once, when the extension loads, with access to its servers. */
++	bind?: (servers: () => readonly McpServerHandle[]) => void;
++}
++
+ export interface McpExtensionOptions {
++	/** pi-mcp-next */
++	hooks?: McpExtensionHooks;
+ 	/** Defaults to reading `mcp.json` from the agent directory and the trusted project. */
+ 	loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
+ 	/** Defaults to stdio and streamable HTTP transports built from the server config. */
+@@ -272,11 +302,17 @@
+ 	return [config.command, ...(config.args ?? [])].join(" ");
+ }
+ 
+-const MCP_USAGE = "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server]";
++const UPSTREAM_MCP_USAGE = "Usage: /mcp, /mcp login [server], /mcp logout [server], /mcp reconnect [server]";
+ 
+ export function createMcpExtension(options: McpExtensionOptions = {}): ExtensionFactory {
+ 	return (pi: ExtensionAPI) => {
++		const subcommands = options.hooks?.commands ?? {};
++		const MCP_USAGE = [
++			UPSTREAM_MCP_USAGE,
++			...Object.entries(subcommands).map(([name, command]) => `/mcp ${command.usage || name}`),
++		].join(", ");
+ 		let servers: McpServer[] = [];
++		options.hooks?.bind?.(() => servers);
+ 		/** Servers from `mcp.json`, which take precedence over registered servers of the same name. */
+ 		let configuredEntries: McpServerEntry[] = [];
+ 		let configErrors: string[] = [];
+@@ -570,6 +606,7 @@
+ 				credentials: getCredentials(runtime),
+ 				providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
+ 				log: getServerLog(runtime),
++				clientHooks: options.hooks?.client,
+ 				onTools: (connection) => {
+ 					if (isCurrent()) registerTools(connection);
+ 				},
+@@ -1036,6 +1073,7 @@
+ 			});
+ 			for (const error of configErrors) lines.push(`config error: ${error}`);
+ 			for (const line of overridden) lines.push(`overridden: ${line}`);
++			lines.push(...(options.hooks?.statusLines?.() ?? []));
+ 			return lines.join("\n");
+ 		};
+ 
+@@ -1261,7 +1299,7 @@
+ 				const [action, server, ...rest] = prefix.trimStart().split(/\s+/);
+ 				if (rest.length > 0) return null;
+ 				if (server === undefined) {
+-					return ["login", "logout", "reconnect"]
++					return ["login", "logout", "reconnect", ...Object.keys(subcommands)]
+ 						.filter((item) => item.startsWith(action ?? ""))
+ 						.map((item) => ({ value: `${item} `, label: item }));
+ 				}
+@@ -1288,6 +1326,10 @@
+ 					}
+ 					return;
+ 				}
++				if (Object.hasOwn(subcommands, action)) {
++					await subcommands[action]?.handler(args.trim().slice(action.length).trim(), ctx);
++					return;
++				}
+ 				if (extra.length > 0) {
+ 					ctx.ui.notify(MCP_USAGE, "warning");
+ 					return;
+--- a/packages/coding-agent/src/extensions/mcp/oauth.ts
++++ b/packages/coding-agent/src/extensions/mcp/oauth.ts
+@@ -13,7 +13,8 @@
+ import { createHash } from "node:crypto";
+ import { mkdirSync } from "node:fs";
+ import { join } from "node:path";
+-import { oauthErrorHtml, oauthSuccessHtml } from "@earendil-works/pi-ai/utils/oauth-page";
++// pi-mcp-next: pi's loader does not provide this pi-ai subpath to extensions; the file is vendored.
++import { oauthErrorHtml, oauthSuccessHtml } from "../../../../ai/src/utils/oauth-page.ts";
+ import { mcpNamespace } from "@earendil-works/pi-mcp";
+ import {
+ 	completeMcpSignIn,
+--- a/packages/coding-agent/src/extensions/mcp/runtime.ts
++++ b/packages/coding-agent/src/extensions/mcp/runtime.ts
+@@ -11,6 +11,7 @@
+ import {
+ 	type AuthProvider,
+ 	type CallToolResult,
++	type ClientCapabilities,
+ 	JSON_RPC_ERROR_CODES,
+ 	type ListResourcesResult,
+ 	type ListResourceTemplatesResult,
+@@ -73,6 +74,16 @@
+  */
+ type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";
+ 
++/** pi-mcp-next: what a layer on top of the MCP extension adds to every client. Not part of upstream. */
++export interface McpClientHooks {
++	/** Client capabilities beside `roots`, read at every connect. */
++	capabilities?: () => ClientCapabilities;
++	/** Called with every new client before it connects, to add request handlers and notification listeners. */
++	onClient?: (client: McpClient, connection: McpServerConnection) => void;
++	/** Called once a client connected and its tools are listed. */
++	onConnected?: (client: McpClient, connection: McpServerConnection) => void;
++}
++
+ export type McpTransportFactory = (
+ 	entry: McpServerEntry,
+ 	cwd: string,
+@@ -179,6 +190,7 @@
+ 	private readonly onTools: (connection: McpServerConnection) => void;
+ 	private readonly onChange: ((connection: McpServerConnection) => void) | undefined;
+ 	private readonly log: McpServerLog | undefined;
++	private readonly clientHooks: McpClientHooks | undefined;
+ 
+ 	constructor(options: {
+ 		entry: McpServerEntry;
+@@ -192,6 +204,8 @@
+ 		onChange?: (connection: McpServerConnection) => void;
+ 		/** Receives the server's log messages (`notifications/message`). */
+ 		log?: McpServerLog;
++		/** pi-mcp-next */
++		clientHooks?: McpClientHooks;
+ 	}) {
+ 		this.entry = options.entry;
+ 		this.cwd = options.cwd;
+@@ -199,6 +213,7 @@
+ 		this.onTools = options.onTools;
+ 		this.onChange = options.onChange;
+ 		this.log = options.log;
++		this.clientHooks = options.clientHooks;
+ 		const url = this.oauthUrl;
+ 		const provider = "url" in this.entry.config ? this.entry.config.auth?.provider : undefined;
+ 		this.authProvider = url
+@@ -401,10 +416,12 @@
+ 			requestTimeoutMs: this.timeoutMs,
+ 			...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs: Math.min(connectTimeoutMs, this.timeoutMs) }),
+ 			roots: [{ uri: pathToFileURL(this.cwd).href, name: basename(this.cwd) }],
++			...(this.clientHooks?.capabilities ? { capabilities: this.clientHooks.capabilities() } : {}),
+ 			// Servers on the stateless revision send log messages only for requests that ask for them.
+ 			...(log ? { logLevel: "info" as const } : {}),
+ 		});
+ 		if (log) client.onNotification("notifications/message", (params) => log.write(this.entry.name, params));
++		this.clientHooks?.onClient?.(client, this);
+ 		// Closing the client fails its pending initialize or discovery requests and closes the transport.
+ 		// Memoized: a second `client.close()` returns before the first finished closing the transport.
+ 		let closing: Promise<void> | undefined;
+@@ -434,6 +451,7 @@
+ 			this.error = undefined;
+ 			this.onTools(this);
+ 			this.changed();
++			this.clientHooks?.onConnected?.(client, this);
+ 			if (client.protocolVersion === STATELESS_PROTOCOL_VERSION && client.serverCapabilities?.tools?.listChanged) {
+ 				void this.watchToolChanges(client);
+ 			}
+--- a/packages/mcp/src/client.ts
++++ b/packages/mcp/src/client.ts
+@@ -107,6 +107,17 @@
+ 	timeoutMs?: number;
+ 	onProgress?: (progress: ProgressNotification) => void;
+ 	onExtensionResult?: McpExtensionResultHandler;
++	/**
++	 * pi-mcp-next: HTTP headers for `request()` on transports with `sendsHeaders`, as `callTool()` sends
++	 * `Mcp-Param-*`. Methods of MCP extensions name what they address in `Mcp-Name` themselves
++	 * (`events/poll`, say), since the transport only knows the base protocol's methods.
++	 */
++	headers?: Record<string, string>;
++	/**
++	 * pi-mcp-next: called with the JSON-RPC id of each attempt before it is sent. Servers tag the
++	 * notifications of a long-lived request (`events/stream`, say) with its id.
++	 */
++	onRequestId?: (id: JsonRpcId) => void;
+ }
+ 
+ /** An open `subscriptions/listen` stream of a server on the stateless revision. */
+@@ -444,7 +455,7 @@
+ 		params?: Record<string, unknown>,
+ 		options: McpRequestOptions = {},
+ 	): Promise<Result> {
+-		return this.requestConnected(method, params, options) as Promise<Result>;
++		return this.requestConnected(method, params, options, options.headers) as Promise<Result>;
+ 	}
+ 
+ 	notify(method: string, params?: Record<string, unknown>): Promise<void> {
+@@ -685,12 +696,13 @@
+ 		options: McpRequestOptions,
+ 		headers?: Record<string, string>,
+ 	): Promise<unknown> {
+-		if (!this.stateless) return this.requestInternal(method, params, options, false, { headers });
++		const send = { headers, ...(options.onRequestId ? { onId: options.onRequestId } : {}) };
++		if (!this.stateless) return this.requestInternal(method, params, options, false, send);
+ 		let input: Record<string, unknown> = {};
+ 		for (let round = 0; ; round++) {
+ 			const result = readStatelessResult(
+ 				method,
+-				await this.requestInternal(method, { ...params, ...input }, options, false, { headers }),
++				await this.requestInternal(method, { ...params, ...input }, options, false, send),
+ 			);
+ 			if (result.kind === "complete") return result.result;
+ 			if (round + 1 >= MAX_INPUT_ROUNDS) {
