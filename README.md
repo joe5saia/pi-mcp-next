@@ -118,26 +118,29 @@ The patch adds extension points and changes no behavior: client capabilities and
 ### Update the baseline
 
 ```sh
-npm run sync -- --fetch        # vendor origin/main of ~/Projects/pi and apply patches/
-npm run check && npm test
+task sync -- --fetch        # vendor origin/main of ~/Projects/pi and apply patches/
+task ci
 ```
 
-`npm run sync -- --repo <checkout> --ref <ref>` picks another checkout or commit. When a patch no longer applies, fix the vendored file by hand and run `node scripts/sync-upstream.mjs --make-patch pi-mcp-next`.
+`task sync -- --repo <checkout> --ref <ref>` picks another checkout or commit. When a patch no longer applies, fix the vendored file by hand and run `task patch`.
 
 ## Tests
 
+Tasks are defined in `Taskfile.yml` and run with [Task](https://taskfile.dev); `task` lists them. Arguments after `--` go to the underlying command, for example `task test:e2e -- test/e2e/next/events.test.ts`.
+
 ```sh
-npm test                    # upstream's suites, then the end-to-end suite
-npm run test:upstream       # pi-mcp's and the coding agent's MCP tests, unchanged, against vendor/pi
-npm run test:e2e            # this extension in a real pi process
-npm run test:e2e:builtin    # the same baseline tests against the built-in MCP support of the pi release
-npm run test:conformance    # the official MCP client conformance suite (downloads it with npx)
-npm run check               # vendor/pi matches UPSTREAM.json; types
+task test                # upstream's suites, then the end-to-end suite
+task test:upstream       # pi-mcp's and the coding agent's MCP tests, unchanged, against vendor/pi
+task test:e2e            # this extension in a real pi process
+task test:e2e:builtin    # the same baseline tests against the built-in MCP support of the pi release
+task test:conformance    # the official MCP client conformance suite (downloads it with npx)
+task check               # vendor/pi matches UPSTREAM.json; types
+task ci                  # check, test, and test:e2e:builtin
 ```
 
 The end-to-end tests start `pi --mode rpc` with a scripted model behind a local OpenAI-compatible endpoint and the MCP server in `test/server/`. They assert on what the model is sent, what the user is shown, and what the MCP server received. No network, credentials, or files outside a temporary directory.
 
-- `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. `stateless.test.ts` is skipped against the 1.7.0 built-in, which predates `2026-07-28`.
+- `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `task test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. `stateless.test.ts` is skipped against the 1.7.0 built-in, which predates `2026-07-28`.
 - `test/e2e/next/` covers what this package adds.
 
-`PI_MCP_E2E_PI=/path/to/pi` runs the suite against another pi, such as an installed binary. `npm run test-server` starts the test server on its own for manual testing.
+`PI_MCP_E2E_PI=/path/to/pi` runs the suite against another pi, such as an installed binary. `task test-server` starts the test server on its own for manual testing.

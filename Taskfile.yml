@@ -1,0 +1,75 @@
+# https://taskfile.dev — run `task` to list the tasks.
+version: "3"
+
+vars:
+  VITEST: node_modules/.bin/vitest --run
+  TSC: node_modules/.bin/tsc
+
+tasks:
+  default:
+    desc: List the tasks
+    silent: true
+    cmds:
+      - task --list
+
+  install:
+    desc: Install the dependencies exactly as locked
+    cmds:
+      - npm ci
+
+  check:
+    desc: Verify vendor/pi against UPSTREAM.json, then type-check
+    cmds:
+      - node scripts/sync-upstream.mjs --check
+      - "{{.TSC}} --noEmit"
+
+  test:
+    desc: Run upstream's suites, then the end-to-end suite
+    cmds:
+      - task: test:upstream
+      - task: test:e2e
+
+  test:upstream:
+    desc: Run pi-mcp's and the coding agent's MCP tests, unchanged, against vendor/pi
+    cmds:
+      - "{{.VITEST}} --project upstream-mcp --project upstream-coding-agent {{.CLI_ARGS}}"
+
+  test:e2e:
+    desc: "Run the end-to-end suite against this extension (a file or filter after --)"
+    cmds:
+      - "{{.VITEST}} --project e2e {{.CLI_ARGS}}"
+
+  test:e2e:builtin:
+    desc: Run the end-to-end suite against the built-in MCP support of the pinned pi release
+    env:
+      PI_MCP_E2E_TARGET: builtin
+    cmds:
+      - "{{.VITEST}} --project e2e {{.CLI_ARGS}}"
+
+  test:conformance:
+    desc: Run the official MCP client conformance suite (downloads it with npx)
+    cmds:
+      - node vendor/pi/packages/coding-agent/test/mcp-conformance/run.ts {{.CLI_ARGS}}
+
+  ci:
+    desc: Everything to run before finishing a change
+    cmds:
+      - task: check
+      - task: test
+      - task: test:e2e:builtin
+
+  sync:
+    desc: "Vendor pi again and apply patches/ (options after --, such as --fetch, --repo, --ref)"
+    cmds:
+      - node scripts/sync-upstream.mjs {{.CLI_ARGS}}
+
+  patch:
+    desc: Rewrite patches/pi-mcp-next.patch from the edits made to vendor/pi, then apply it again
+    cmds:
+      - node scripts/sync-upstream.mjs --make-patch pi-mcp-next
+      - node scripts/sync-upstream.mjs
+
+  test-server:
+    desc: "Start the local MCP test server (options after --, such as --port 8931 --mode dual)"
+    cmds:
+      - node test/server/main.mjs {{.CLI_ARGS}}

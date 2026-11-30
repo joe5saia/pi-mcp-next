@@ -14,16 +14,6 @@
 			"./extension.ts"
 		]
 	},
-	"scripts": {
-		"sync": "node scripts/sync-upstream.mjs",
-		"check": "node scripts/sync-upstream.mjs --check && tsc --noEmit",
-		"test": "npm run test:upstream && npm run test:e2e",
-		"test:upstream": "vitest --run --project upstream-mcp --project upstream-coding-agent",
-		"test:e2e": "vitest --run --project e2e",
-		"test:e2e:builtin": "PI_MCP_E2E_TARGET=builtin vitest --run --project e2e",
-		"test:conformance": "node vendor/pi/packages/coding-agent/test/mcp-conformance/run.ts",
-		"test-server": "node test/server/main.mjs"
-	},
 	"engines": {
 		"node": ">=22.19.0"
 	},
