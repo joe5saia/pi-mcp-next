@@ -27,7 +27,10 @@ Users install from GitHub: `pi install git:git@github.com:joe5saia/pi-mcp-next`.
 - Everything the extension needs at runtime must be committed (`vendor/pi`, `packages/pi-mcp`, `src`) or listed in `dependencies`. `devDependencies` are not installed there.
 - Do not edit the clone under `~/.pi/agent/git/`; work in a checkout.
 
-To try uncommitted work in a real pi, load the checkout for one run with `pi -e ./extension.ts`, or swap the installed package: `pi remove git:git@github.com:joe5saia/pi-mcp-next`, then `pi install "$PWD"`. Never have both installed, since both register `/mcp`. Restore the GitHub install when done.
+Never load the installed package and a checkout together: both register `/mcp` and both connect every server. To try uncommitted work in a real pi, either:
+
+- Run once without the installed packages: `pi -ne -e builtin:codemode -e builtin:tool-search -e ./extension.ts`. `-ne` also drops every other installed extension, such as model providers, so pass `--provider` and `--model` for one that is built in.
+- Swap the installed package: `pi remove git:git@github.com:joe5saia/pi-mcp-next`, then `pi install "$PWD"`. Restore the GitHub install when done.
 
 ## Tasks
 
