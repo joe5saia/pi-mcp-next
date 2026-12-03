@@ -13,7 +13,7 @@ import {
 	McpHttpError,
 	McpTimeoutError,
 	STATELESS_PROTOCOL_VERSION,
-} from "@earendil-works/pi-mcp";
+} from "../vendor/pi/packages/mcp/src/index.ts";
 // Not part of pi-mcp's public API: the header rules the client applies to tools apply to event types too.
 import {
 	encodeHeaderValue,

@@ -1,7 +1,7 @@
 {
 	"name": "pi-mcp-next",
 	"version": "0.4.0",
-	"description": "pi's MCP support from the pi repository's main branch, with MCP Events, Tasks, Apps, elicitation, Skills, prompts and resource watches on top",
+	"description": "pi 1.8's MCP support, with MCP Events, Tasks, Apps, elicitation, Skills, prompts and resource watches on top",
 	"private": true,
 	"type": "module",
 	"license": "MIT",
@@ -18,18 +18,19 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@earendil-works/pi-mcp": "file:./packages/pi-mcp",
-		"cross-spawn": "7.0.6",
+		"@earendil-works/pi-mcp": "1.8.0",
+		"@earendil-works/pi-schema": "1.8.0",
+		"cross-spawn": "7.1.2",
 		"proper-lockfile": "4.1.2"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
-		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-coding-agent": ">=1.8.0",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "1.7.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
 		"@modelcontextprotocol/ext-apps": "2.0.4",
 		"@types/cross-spawn": "6.0.6",
 		"@types/node": "22.19.19",

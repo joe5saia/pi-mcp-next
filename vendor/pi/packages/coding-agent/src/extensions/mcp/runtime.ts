@@ -32,7 +32,7 @@ import {
 	STATELESS_PROTOCOL_VERSION,
 	StdioTransport,
 	StreamableHttpTransport,
-} from "@earendil-works/pi-mcp";
+} from "../../../../mcp/src/index.ts"; // pi-mcp-next: patched client, published transports and errors
 import {
 	type McpAuthProvider,
 	McpOAuthAuthorizationRequiredError,

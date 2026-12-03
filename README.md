@@ -1,15 +1,15 @@
 # pi-mcp-next
 
-A [pi](https://github.com/earendil-works/pi) extension that replaces pi's built-in MCP support with the same code from pi's `main` branch, plus a layer for what that code does not do yet.
+A [pi](https://github.com/earendil-works/pi) extension that adds protocol features to pi 1.8's MCP support.
 
-- **Baseline:** pi's MCP client (`packages/mcp`) and its built-in MCP extension (`packages/coding-agent/src/extensions/mcp`), vendored unchanged from the commit named in `vendor/pi/UPSTREAM.json`. That includes MCP `2026-07-28` (the stateless revision), which pi 1.7.0 does not have.
+- **Baseline:** The published `@earendil-works/pi-mcp` handles transports, OAuth flows, config validation, naming and result formatting. Pi 1.8's public `createMcpExtension` does not expose live clients, `/mcp` subcommands or tool-call interception. We still replace the session extension, using its source and a patched `McpClient` from the matching release (`vendor/pi/UPSTREAM.json`).
 - **On top** (`src/`): MCP Events, MCP Tasks, MCP Apps, elicitation, watches of single resources, and the `mcp_next_catalog` tool for prompts, completions, event types, and read-only Skills over MCP.
 
 Everything pi documents for MCP works as documented: `mcp.json`, project overrides, exposure, OAuth, `/mcp`, the resource tools. See pi's `docs/mcp.md`.
 
 ## Install
 
-Needs Node 22.19 or later and pi 1.7.0 or later.
+Needs Node 22.19 or later and pi 1.8.0 or later.
 
 ```sh
 pi install git:github.com/joe5saia/pi-mcp-next
@@ -165,7 +165,6 @@ extension.ts            entry point pi loads
 src/                    the layer on top: events, tasks, apps, elicitation, skills, catalog, commands
 vendor/pi/              files of the pi repository at one commit, plus shims (see vendor/pi/README.md)
 patches/                the changes made to vendored files: hooks the layer uses
-packages/pi-mcp/        makes vendor/pi/packages/mcp importable as @earendil-works/pi-mcp
 test/server/            a local MCP test server (HTTP and stdio, both protocol eras, OAuth, Events, Skills, Tasks, Apps)
 test/e2e/               end-to-end tests
 ```
@@ -175,11 +174,11 @@ The patch adds extension points and changes no behavior: client capabilities, pe
 ### Update the baseline
 
 ```sh
-task sync -- --fetch        # vendor origin/main of ~/Projects/pi and apply patches/
+task sync -- --fetch        # vendor the release tagged for the pinned pi-mcp dependency
 task ci
 ```
 
-`task sync -- --repo <checkout> --ref <ref>` picks another checkout or commit. When a patch no longer applies, fix the vendored file by hand and run `task patch`.
+Update the pinned MCP dependency and pi test version together. `task sync -- --repo <checkout> --ref <ref>` picks another checkout or commit. When a patch no longer applies, fix the vendored file by hand and run `task patch`.
 
 ## Tests
 
@@ -197,7 +196,7 @@ task ci                  # check, test, and test:e2e:builtin
 
 The end-to-end tests start `pi --mode rpc` with a scripted model behind a local OpenAI-compatible endpoint and the MCP server in `test/server/`. They assert on what the model is sent, what the user is shown, and what the MCP server received. No network, credentials, or files outside a temporary directory.
 
-- `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `task test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. `stateless.test.ts` is skipped against the 1.7.0 built-in, which predates `2026-07-28`.
+- `test/e2e/baseline/` describes pi's current MCP behavior. It passes against this extension and, with `task test:e2e:builtin`, against pi's own built-in support, which is what makes it a regression suite. Both targets run the MCP `2026-07-28` stateless tests.
 - `test/e2e/next/` covers what this package adds.
 
 The MCP Apps tests show views in a headless Chromium (`chromium` on the `PATH`, or `PI_MCP_E2E_BROWSER`) and are skipped without one.

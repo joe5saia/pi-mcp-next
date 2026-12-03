@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import type { McpClient, McpRequestOptions } from "@earendil-works/pi-mcp";
+import type { McpClient, McpRequestOptions } from "../vendor/pi/packages/mcp/src/index.ts";
 import { isRecord } from "./schema.ts";
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";

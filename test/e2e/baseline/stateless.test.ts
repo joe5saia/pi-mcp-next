@@ -1,17 +1,15 @@
 /**
  * MCP 2026-07-28, the stateless revision: no handshake, `server/discover`, request metadata, `Mcp-*`
  * headers, input requests in results, and list changes on a `subscriptions/listen` stream.
- *
- * pi's main branch speaks it; the 1.7.0 release does not, so against that built-in these are skipped.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { call, cleanup, eventually, SPEAKS_STATELESS, say, startPi, startServer, stdioServer } from "../harness.ts";
+import { call, cleanup, eventually, say, startPi, startServer, stdioServer } from "../harness.ts";
 
 afterEach(cleanup);
 
 const META = "io.modelcontextprotocol/";
 
-describe.skipIf(!SPEAKS_STATELESS)("MCP 2026-07-28", () => {
+describe("MCP 2026-07-28", () => {
 	it("falls back from a rejected initialize to server/discover over HTTP", async () => {
 		const server = await startServer({ mode: "stateless" });
 		const pi = await startPi({ servers: { docs: { url: server.url, exposure: "direct" } } });

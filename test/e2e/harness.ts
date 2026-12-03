@@ -27,11 +27,6 @@ export const PROBE_PATH = join(root, "test/e2e/fixtures/probe.ts");
 export const REGISTER_SERVER_PATH = join(root, "test/e2e/fixtures/register-server.ts");
 /** `extension`: this package. `builtin`: the MCP support of the `pi` under test. */
 export const TARGET: "extension" | "builtin" = process.env.PI_MCP_E2E_TARGET === "builtin" ? "builtin" : "extension";
-/**
- * Whether the MCP support under test speaks MCP 2026-07-28. This extension does; of pi's built-in
- * support, releases after 1.7.0 do (set `PI_MCP_E2E_STATELESS=1` when testing one).
- */
-export const SPEAKS_STATELESS = TARGET === "extension" || process.env.PI_MCP_E2E_STATELESS === "1";
 const PI_COMMAND = process.env.PI_MCP_E2E_PI
 	? process.env.PI_MCP_E2E_PI.split(" ")
 	: [process.execPath, join(root, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")];

@@ -1,5 +1,5 @@
 /**
- * pi-mcp-next: pi's built-in MCP extension, as vendored from the pi repository's main branch, with a
+ * pi-mcp-next: pi's built-in MCP extension, as vendored from the pinned pi release, with a
  * layer on top for what it does not do yet:
  *
  * - MCP Events (`io.modelcontextprotocol/events`): `/mcp events`, `/mcp watch`, `/mcp stop`, `/mcp inbox`
@@ -25,7 +25,7 @@ import {
 	getAgentDir,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { limitMcpContent, type McpClient, STATELESS_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
+import { limitMcpContent, type McpClient, STATELESS_PROTOCOL_VERSION } from "../vendor/pi/packages/mcp/src/index.ts";
 import type { TSchema } from "typebox";
 import { validateMcpServerConfig } from "../vendor/pi/packages/coding-agent/src/core/mcp-servers.ts";
 import { type LoadedMcpConfig, loadMcpConfig } from "../vendor/pi/packages/coding-agent/src/extensions/mcp/config.ts";

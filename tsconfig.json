@@ -15,6 +15,6 @@
 		"noEmit": true,
 		"types": ["node"]
 	},
-	"include": ["extension.ts", "src/**/*.ts", "test/**/*.ts", "packages/**/*.ts", "vendor/pi/packages/mcp/src/**/*.ts", "vendor/pi/packages/coding-agent/src/**/*.ts", "vendor/pi/packages/ai/src/**/*.ts"],
+	"include": ["extension.ts", "src/**/*.ts", "test/**/*.ts", "vendor/pi/packages/mcp/src/**/*.ts", "vendor/pi/packages/coding-agent/src/**/*.ts", "vendor/pi/packages/ai/src/**/*.ts"],
 	"exclude": ["node_modules", "legacy", "vendor/pi/packages/coding-agent/src/extensions/mcp/cli.ts", "vendor/pi/packages/coding-agent/src/extensions/mcp/cli.lazy.ts"]
 }

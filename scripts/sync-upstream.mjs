@@ -2,13 +2,13 @@
 // Vendors pi's MCP client (`packages/mcp`) and its built-in MCP extension
 // (`packages/coding-agent/src/extensions/mcp`) from the official pi repository at one commit.
 //
-//   node scripts/sync-upstream.mjs [--repo ~/Projects/pi] [--ref origin/main] [--fetch]
+//   node scripts/sync-upstream.mjs [--repo ~/Projects/pi] [--ref v1.8.0] [--fetch]
 //   node scripts/sync-upstream.mjs --same-commit        # apply patches/ again without moving the baseline
 //   node scripts/sync-upstream.mjs --check              # verify vendor/pi against UPSTREAM.json
 //   node scripts/sync-upstream.mjs --make-patch hooks   # after editing vendored files: rewrite patches/hooks.patch
 //
 // Files are copied byte for byte into vendor/pi/<path in the pi repo>, then patches/*.patch are
-// applied. Hand-written shims in the same tree (listed in vendor/pi/SHIMS.md) are left alone.
+// applied. Hand-written shims in the same tree (listed in vendor/pi/UPSTREAM.json) are left alone.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,7 +23,7 @@ const manifestPath = join(vendor, "UPSTREAM.json");
 const { values: args } = parseArgs({
 	options: {
 		repo: { type: "string", default: join(homedir(), "Projects/pi") },
-		ref: { type: "string", default: "origin/main" },
+		ref: { type: "string", default: `v${JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies["@earendil-works/pi-mcp"]}` },
 		fetch: { type: "boolean", default: false },
 		check: { type: "boolean", default: false },
 		"make-patch": { type: "string" },
@@ -35,19 +35,22 @@ const { values: args } = parseArgs({
 /** Directories and files taken from the pi repository. Directories are taken whole. */
 const SOURCES = [
 	"LICENSE",
-	// The standalone MCP client, with its own test suite.
-	"packages/mcp/package.json",
-	"packages/mcp/README.md",
-	"packages/mcp/CHANGELOG.md",
+	// Only the client with our hooks and the private protocol modules it needs.
 	"packages/mcp/THIRD_PARTY_NOTICES",
-	"packages/mcp/src",
-	"packages/mcp/test",
+	"packages/mcp/src/client.ts",
+	"packages/mcp/src/protocol/http-headers.ts",
+	"packages/mcp/src/protocol/stateless.ts",
+	"packages/mcp/src/protocol/types.ts",
+	"packages/mcp/test/client.test.ts",
+	"packages/mcp/test/http-headers.test.ts",
+	"packages/mcp/test/fixtures/stdio-server.mjs",
 	// The built-in MCP extension. `cli.ts` (the `pi mcp ...` shell commands) is only loaded by upstream tests.
 	...["cli.lazy", "cli", "config", "index", "log", "oauth", "resources", "runtime.lazy", "runtime", "tools", "ui"].map(
 		(name) => `packages/coding-agent/src/extensions/mcp/${name}.ts`,
 	),
 	// Modules of the coding agent the extension imports that the published package does not export.
 	"packages/coding-agent/src/core/mcp-servers.ts",
+	"packages/coding-agent/src/core/mcp-config-schema.ts",
 	"packages/coding-agent/src/core/auth-storage.ts",
 	"packages/coding-agent/src/core/resolve-config-value.ts",
 	"packages/coding-agent/src/core/tools/truncate.ts",
@@ -176,9 +179,4 @@ writeFileSync(
 	manifestPath,
 	`${JSON.stringify({ repository: "https://github.com/earendil-works/pi", ref, commit, committed, patches: patches(), shims: stray.sort(), patched, files }, null, "\t")}\n`,
 );
-// The package extensions and tests import as `@earendil-works/pi-mcp` names the commit it is.
-const shimPath = join(root, "packages/pi-mcp/package.json");
-const shim = JSON.parse(readFileSync(shimPath, "utf8"));
-shim.version = `${JSON.parse(readFileSync(join(vendor, "packages/mcp/package.json"), "utf8")).version}-main.${commit.slice(0, 9)}`;
-writeFileSync(shimPath, `${JSON.stringify(shim, null, "\t")}\n`);
 console.log(`Vendored ${paths.length} files from pi ${commit.slice(0, 12)} (${committed}); ${Object.keys(patched).length} patched, ${stray.length} shims kept.`);

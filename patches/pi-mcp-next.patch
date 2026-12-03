@@ -142,6 +142,15 @@
  	JSON_RPC_ERROR_CODES,
  	type ListResourcesResult,
  	type ListResourceTemplatesResult,
+@@ -31,7 +32,7 @@
+ 	STATELESS_PROTOCOL_VERSION,
+ 	StdioTransport,
+ 	StreamableHttpTransport,
+-} from "@earendil-works/pi-mcp";
++} from "../../../../mcp/src/index.ts"; // pi-mcp-next: patched client, published transports and errors
+ import {
+ 	type McpAuthProvider,
+ 	McpOAuthAuthorizationRequiredError,
 @@ -73,6 +74,27 @@
   */
  type ServerState = "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed";

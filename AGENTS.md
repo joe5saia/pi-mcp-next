@@ -6,7 +6,7 @@ Instructions for agents working in this repository. Keep this file current: when
 
 `pi-mcp-next` is an extension for [pi](https://github.com/earendil-works/pi), the coding agent. It replaces pi's built-in MCP support with two things:
 
-1. **The baseline:** pi's own MCP client and built-in MCP extension, copied unchanged from the `main` branch of `earendil-works/pi` into `vendor/pi/`. The commit is recorded in `vendor/pi/UPSTREAM.json`.
+1. **The baseline:** the published `@earendil-works/pi-mcp` package plus the parts requiring private hooks: the built-in session extension and its `McpClient` implementation, vendored from the matching release into `vendor/pi/`. The commit is recorded in `vendor/pi/UPSTREAM.json`.
 2. **The layer:** features added on top in `src/` (see [What the layer adds](#what-the-layer-adds)).
 
 The extension registers the `/mcp` command, which makes pi leave its built-in MCP extension out. `README.md` is the user-facing documentation.
@@ -24,7 +24,7 @@ task install
 Users install from GitHub: `pi install git:github.com/joe5saia/pi-mcp-next`. pi clones `master` into `~/.pi/agent/git/github.com/joe5saia/pi-mcp-next` and runs a production `npm install` there, so:
 
 - A change reaches an installed pi only after it is pushed and `pi update git:github.com/joe5saia/pi-mcp-next` is run, followed by `/reload` in open sessions.
-- Everything the extension needs at runtime must be committed (`vendor/pi`, `packages/pi-mcp`, `src`) or listed in `dependencies`. `devDependencies` are not installed there.
+- Everything the extension needs at runtime must be committed (`vendor/pi`, `src`) or listed in `dependencies`. `devDependencies` are not installed there.
 - Do not edit the clone under `~/.pi/agent/git/`; work in a checkout.
 
 Never load the installed package and a checkout together: both register `/mcp` and both connect every server. To try uncommitted work in a real pi, either:
@@ -71,7 +71,6 @@ src/                    the layer on top of the baseline
   schema.ts             JSON Schema checks with pi's TypeBox
 vendor/pi/              files of the pi repository at one commit, plus shims
 patches/                pi-mcp-next.patch: the only changes made to vendored files
-packages/pi-mcp/        makes vendor/pi/packages/mcp importable as @earendil-works/pi-mcp
 scripts/sync-upstream.mjs   vendoring, verification, patch generation
 test/server/            local MCP test server (no dependencies)
 test/e2e/               end-to-end tests and their harness
@@ -84,7 +83,7 @@ examples/mcp.json       example server configuration
 
 - **Upstream files** (`files`): byte-for-byte copies. Do not edit them. `task check` fails when one differs.
 - **Patched files** (`patched`): upstream files changed by `patches/pi-mcp-next.patch`. Currently `packages/mcp/src/client.ts` and, under `packages/coding-agent/src/extensions/mcp/`, `index.ts`, `runtime.ts` and `oauth.ts`.
-- **Shims** (`shims`): files written here, not upstream's. Each starts with a `pi-mcp-next shim` comment. They stand in for coding-agent modules that the vendored extension imports by relative path, and forward to the published `@earendil-works/pi-coding-agent` package, which pi provides to extensions at runtime. Edit these directly.
+- **Shims** (`shims`): files written here, not upstream's. Each starts with a `pi-mcp-next shim` comment. The MCP shims use the published MCP package; the coding-agent shims stand in for modules that the vendored extension imports by relative path, and forward to the published `@earendil-works/pi-coding-agent` package, which pi provides to extensions at runtime. Edit these directly.
 
 Prefer changing `src/` over changing vendored code. The patch exists only to add extension points (hooks) and must not change upstream behavior: upstream's tests have to pass with it applied.
 
@@ -99,12 +98,12 @@ Mark additions in vendored files with a `pi-mcp-next` comment so they are recogn
 ### Update the baseline to a newer pi
 
 ```sh
-task sync -- --fetch          # fetch origin and vendor origin/main of ~/Projects/pi
+task sync -- --fetch          # fetch origin and vendor the release matching the pi-mcp dependency
 task ci
 ```
 
 - `task sync -- --repo <checkout> --ref <ref>` picks another checkout or commit.
-- The sync also sets the version in `packages/pi-mcp/package.json` to name the commit.
+- Pin the published `@earendil-works/pi-mcp` and the coding-agent test dependency to the same release before syncing.
 - If the patch no longer applies, the sync stops. Vendor without it (move the patch aside, sync), redo the hooks by hand in the vendored files, then `task patch`.
 - If upstream starts importing a coding-agent module that is not vendored, add it to `SOURCES` in `scripts/sync-upstream.mjs` when it is self-contained, or write a shim when the published package exports what is needed.
 - If a new upstream test needs a module the published package does not export, shim it from `node_modules/@earendil-works/pi-coding-agent/dist/` as the existing test-only shims do.
@@ -115,7 +114,7 @@ task ci
 - pi loads `extension.ts` with jiti and runs TypeScript directly. There is no build step.
 - pi provides `@earendil-works/pi-coding-agent`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, `@earendil-works/pi-tui` and `typebox` to extensions. They belong in `peerDependencies`, never in `dependencies`.
 - Only the root entry of `@earendil-works/pi-coding-agent` is importable at runtime. Deep imports into its `dist/` work in tests only, because the installed pi may be a compiled binary.
-- `@earendil-works/pi-mcp` is not provided by pi. It resolves to `packages/pi-mcp`, which re-exports the vendored source.
+- `@earendil-works/pi-mcp` is not provided by pi. Use its published exports for transports, OAuth, configuration and result helpers. `vendor/pi/packages/mcp/src/index.ts` re-exports these with the patched client and its request options. Keep error class identities shared with the published transports.
 - Runtime code may use only what the above provides plus `dependencies`. Keep it dependency-light.
 
 ## What the layer adds
@@ -149,7 +148,7 @@ Invariants to keep:
 
 Three vitest projects, configured in `vitest.config.ts`:
 
-- **`upstream-mcp`** and **`upstream-coding-agent`**: upstream's own test files from `vendor/pi`, unchanged. They prove the vendored code and the patch behave as upstream does. Do not edit them; they are replaced on every sync.
+- **`upstream-mcp`** and **`upstream-coding-agent`**: upstream's client, HTTP header and coding-agent MCP tests from `vendor/pi`, unchanged. Tests for transport and OAuth internals now supplied by npm stay upstream. They prove the vendored code and the patch behave as upstream does. Do not edit them; they are replaced on every sync.
 - **`e2e`**: this repository's tests in `test/e2e/`.
 
 ### How the end-to-end tests work
@@ -164,7 +163,7 @@ Each test starts three real things in a temporary directory and mocks nothing in
 
 The suite has two halves:
 
-- **`test/e2e/baseline/`** describes pi's existing MCP behavior. It must pass against this extension (`task test:e2e`) **and** against pi's own built-in support (`task test:e2e:builtin`). That is what makes it a regression suite: a baseline test that only passes against this extension describes the wrong thing. `stateless.test.ts` is skipped against the pinned release's built-in when it predates `2026-07-28`; `PI_MCP_E2E_STATELESS=1` runs it anyway.
+- **`test/e2e/baseline/`** describes pi's existing MCP behavior. It must pass against this extension (`task test:e2e`) **and** against pi's own built-in support (`task test:e2e:builtin`). That is what makes it a regression suite: a baseline test that only passes against this extension describes the wrong thing. Both targets run the stateless suite.
 - **`test/e2e/next/`** covers what the layer adds, and is skipped for the built-in target.
 
 The MCP Apps tests (`next/apps.test.ts`) load views in a real headless Chromium with `openInBrowser(url)`: `chromium` on the `PATH` or `PI_MCP_E2E_BROWSER`. Without a browser, the tests that need one are skipped, so check the skip count. The harness replaces `xdg-open` with a recorder (`pi.openedUrls`) and sets `PI_MCP_APPS=manual`, so a view opens only when a test runs `/mcp app`. Views come from `test/e2e/fixtures/sdk-view.ts` (built on the official `@modelcontextprotocol/ext-apps` SDK, a dev dependency, to prove interoperability) and `BARE_VIEW` in the test server (no SDK). Both report what they saw through the app-only tool `app_report`, read from `server.appReports`.

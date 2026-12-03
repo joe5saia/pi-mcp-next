@@ -16,7 +16,7 @@ import {
 	McpError,
 	type McpRequestOptions,
 	type SubscriptionFilter,
-} from "@earendil-works/pi-mcp";
+} from "../vendor/pi/packages/mcp/src/index.ts";
 import { encodeHeaderValue } from "../vendor/pi/packages/mcp/src/protocol/http-headers.ts";
 import { isRecord } from "./schema.ts";
 
