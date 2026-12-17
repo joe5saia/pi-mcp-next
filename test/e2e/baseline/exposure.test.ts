@@ -23,13 +23,14 @@ describe("exposure", () => {
 		expect(pi.model.transcript).not.toContain("second line");
 	});
 
-	it("lists a codemode server with the first line of its instructions once it connected", async () => {
+	it("lists a connected codemode server once, in the codemode section, with the first line of its instructions", async () => {
 		const server = await startServer();
 		const pi = await startPi({ servers: { docs: { url: server.url } } });
 		await pi.untilConnected("docs");
 		pi.model.script(say("hi"));
 		await pi.prompt("hello");
-		expect(pi.model.transcript).toContain("- mcp__docs (codemode): Test server for MCP clients.");
+		expect(pi.model.transcript).toContain("- mcp__docs: Test server for MCP clients.");
+		expect(pi.model.transcript).not.toContain("- mcp__docs (codemode)");
 		expect(pi.model.transcript).not.toContain("Its tools have no side effects.");
 	});
 
@@ -94,7 +95,7 @@ describe("exposure", () => {
 		expect(pi.model.scriptOutput.error).toBeTruthy();
 		expect(server.received("tools/call")).toEqual([]);
 		// The server listing names only the server whose tools can be reached.
-		expect(pi.model.transcript).toContain("- mcp__open (codemode)");
+		expect(pi.model.transcript).toContain("- mcp__open: ");
 		expect(pi.model.transcript).not.toContain("- mcp__secret");
 		const [shown] = await pi.command("/probe-tools mcp__secret__echo");
 		expect(JSON.parse(shown?.message ?? "[]")).toEqual([{ name: "mcp__secret__echo", exposure: "hidden" }]);

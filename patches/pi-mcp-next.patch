@@ -1,12 +1,12 @@
 --- a/packages/coding-agent/src/extensions/mcp/index.ts
 +++ b/packages/coding-agent/src/extensions/mcp/index.ts
-@@ -61,13 +61,52 @@
+@@ -67,13 +67,57 @@
  } from "./resources.ts";
  import { loadMcpRuntime } from "./runtime.lazy.ts";
  import type * as McpRuntime from "./runtime.ts";
 -import type { McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
 +import type { McpClientHooks, McpServerConnection, McpServerLog, McpTransportFactory } from "./runtime.ts";
- import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails } from "./tools.ts";
+ import { createMcpToolDefinition, createMcpToolRenderers, type McpToolDetails, toToolExposure } from "./tools.ts";
  import { type McpMenu, type McpUi, showMcpManager } from "./ui.ts";
  
  export type { McpTransportFactory } from "./runtime.ts";
@@ -46,6 +46,11 @@
 +		tool: { name: string; _meta?: Record<string, unknown> },
 +		configured: McpExposure,
 +	) => McpExposure;
++	/**
++	 * The codemode extension may load after this one (pi loads `-e` extensions before `builtin:codemode`),
++	 * so its `codemode` section may not be written yet when the `mcp_servers` section is.
++	 */
++	codemodeMayRunAfter?: boolean;
 +}
 +
  export interface McpExtensionOptions {
@@ -54,7 +59,7 @@
  	/** Defaults to reading `mcp.json` from the agent directory and the trusted project. */
  	loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
  	/** Defaults to stdio and streamable HTTP transports built from the server config. */
-@@ -272,11 +311,17 @@
+@@ -292,11 +336,17 @@
  	return [config.command, ...(config.args ?? [])].join(" ");
  }
  
@@ -73,18 +78,24 @@
  		/** Servers from `mcp.json`, which take precedence over registered servers of the same name. */
  		let configuredEntries: McpServerEntry[] = [];
  		let configErrors: string[] = [];
-@@ -418,7 +463,9 @@
+@@ -438,13 +488,13 @@
+ 				return name;
+ 			};
+ 			for (const tool of connection.tools) {
++				const configured = getMcpToolExposure(entry.config, tool.name);
++				const exposure = options.hooks?.toolExposure?.(server, tool, configured) ?? configured;
+ 				const definition = createMcpToolDefinition({
  					server,
  					tool,
  					name: assignName(tool.name, `${server}\0${tool.name}`),
--					exposure: getMcpToolExposure(entry.config, tool.name),
-+					exposure:
-+						options.hooks?.toolExposure?.(server, tool, getMcpToolExposure(entry.config, tool.name)) ??
-+						getMcpToolExposure(entry.config, tool.name),
+-					exposure: isDemoted(entry, tool)
+-						? "codemode"
+-						: toToolExposure(getMcpToolExposure(entry.config, tool.name)),
++					exposure: exposure === "direct" && isDemoted(entry, tool) ? "codemode" : toToolExposure(exposure),
  					namespace,
  					timeoutMs: connection.timeoutMs,
  					getClient: async () => {
-@@ -570,6 +617,7 @@
+@@ -598,6 +648,7 @@
  				credentials: getCredentials(runtime),
  				providerToken: async (provider) => modelRegistry?.getApiKeyForProvider(provider),
  				log: getServerLog(runtime),
@@ -92,7 +103,7 @@
  				onTools: (connection) => {
  					if (isCurrent()) registerTools(connection);
  				},
-@@ -1036,6 +1084,7 @@
+@@ -1070,6 +1121,7 @@
  			});
  			for (const error of configErrors) lines.push(`config error: ${error}`);
  			for (const line of overridden) lines.push(`overridden: ${line}`);
@@ -100,7 +111,41 @@
  			return lines.join("\n");
  		};
  
-@@ -1261,7 +1310,7 @@
+@@ -1212,17 +1264,25 @@
+ 		// as that section saw them. Servers connected meanwhile stay here until the next prompt. A
+ 		// codemode tool that writes no such section leaves every server here.
+ 		pi.on("before_agent_start", async (event, ctx) => {
+-			const listed = new Set(
+-				event.systemPromptOptions.sections[CODEMODE_TOOL_NAME] !== undefined
+-					? pi
+-							.getAllTools()
+-							.filter((tool) => tool.exposure === "codemode" || tool.exposure === "deferred")
+-							.map((tool) => tool.namespace?.name)
+-					: [],
+-			);
++			const namespaces = () =>
++				new Set(
++					pi
++						.getAllTools()
++						.filter((tool) => tool.exposure === "codemode" || tool.exposure === "deferred")
++						.map((tool) => tool.namespace?.name),
++				);
++			const written = event.systemPromptOptions.sections[CODEMODE_TOOL_NAME] !== undefined;
++			// pi-mcp-next: an active codemode that has not written its section yet runs after this handler,
++			// and lists the tools as they are once this handler is done.
++			const later =
++				!written &&
++				options.hooks?.codemodeMayRunAfter === true &&
++				pi.getActiveTools().includes(CODEMODE_TOOL_NAME);
++			let listed = written ? namespaces() : new Set<string | undefined>();
+ 			await waitForDirectServers(ctx);
+ 			// A connected server's demoted tools need codemode.
+ 			ensureDiscoveryActive(ctx);
++			if (later) listed = namespaces();
+ 			const { sections } = event.systemPromptOptions;
+ 			const section = renderServersSection(servers.filter((server) => !listed.has(mcpNamespace(server.entry.name))));
+ 			if (section) sections[MCP_SERVERS_SECTION] = section;
+@@ -1309,7 +1369,7 @@
  				const [action, server, ...rest] = prefix.trimStart().split(/\s+/);
  				if (rest.length > 0) return null;
  				if (server === undefined) {
@@ -109,7 +154,7 @@
  						.filter((item) => item.startsWith(action ?? ""))
  						.map((item) => ({ value: `${item} `, label: item }));
  				}
-@@ -1288,6 +1337,10 @@
+@@ -1336,6 +1396,10 @@
  					}
  					return;
  				}

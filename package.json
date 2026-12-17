@@ -18,19 +18,19 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@earendil-works/pi-mcp": "1.8.0",
-		"@earendil-works/pi-schema": "1.8.0",
+		"@earendil-works/pi-mcp": "1.9.1",
+		"@earendil-works/pi-schema": "1.9.1",
 		"cross-spawn": "7.1.2",
 		"proper-lockfile": "4.1.2"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
-		"@earendil-works/pi-coding-agent": ">=1.8.0",
+		"@earendil-works/pi-coding-agent": ">=1.9.1",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@earendil-works/pi-coding-agent": "1.9.1",
 		"@modelcontextprotocol/ext-apps": "2.0.4",
 		"@types/cross-spawn": "6.0.6",
 		"@types/node": "22.19.19",

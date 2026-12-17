@@ -1,15 +1,15 @@
 # pi-mcp-next
 
-A [pi](https://github.com/earendil-works/pi) extension that adds protocol features to pi 1.8's MCP support.
+A [pi](https://github.com/earendil-works/pi) extension that adds protocol features to pi 1.9's MCP support.
 
-- **Baseline:** The published `@earendil-works/pi-mcp` handles transports, OAuth flows, config validation, naming and result formatting. Pi 1.8's public `createMcpExtension` does not expose live clients, `/mcp` subcommands or tool-call interception. We still replace the session extension, using its source and a patched `McpClient` from the matching release (`vendor/pi/UPSTREAM.json`).
+- **Baseline:** The published `@earendil-works/pi-mcp` handles transports, OAuth flows, config validation, naming and result formatting. Pi 1.9's public `createMcpExtension` does not expose live clients, `/mcp` subcommands or tool-call interception. We still replace the session extension, using its source and a patched `McpClient` from the matching release (`vendor/pi/UPSTREAM.json`).
 - **On top** (`src/`): MCP Events, MCP Tasks, MCP Apps, elicitation, watches of single resources, and the `mcp_next_catalog` tool for prompts, completions, event types, and read-only Skills over MCP.
 
 Everything pi documents for MCP works as documented: `mcp.json`, project overrides, exposure, OAuth, `/mcp`, the resource tools. See pi's `docs/mcp.md`.
 
 ## Install
 
-Needs Node 22.19 or later and pi 1.8.0 or later.
+Needs Node 22.19 or later and pi 1.9.1 or later.
 
 ```sh
 pi install git:github.com/joe5saia/pi-mcp-next
@@ -169,7 +169,7 @@ test/server/            a local MCP test server (HTTP and stdio, both protocol e
 test/e2e/               end-to-end tests
 ```
 
-The patch adds extension points and changes no behavior: client capabilities, per-client setup and a wrapper around tool calls in `runtime.ts`; `/mcp` subcommands, status lines and a per-tool exposure override in `index.ts`; and request headers, the request id and resolvers for extension result types in `client.ts`. Upstream's own tests pass with it applied.
+The patch adds extension points and changes no behavior: client capabilities, per-client setup and a wrapper around tool calls in `runtime.ts`; `/mcp` subcommands, status lines, a per-tool exposure override and the codemode load-order flag in `index.ts`; and request headers, the request id and resolvers for extension result types in `client.ts`. Upstream's own tests pass with it applied.
 
 ### Update the baseline
 

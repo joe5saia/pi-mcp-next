@@ -130,7 +130,7 @@ Upstream's extension provides configuration (`mcp.json`), connections over stdio
 - **Event bus topics** on `pi.events` for other extensions: `mcp-next:event`, `mcp-next:gap`, `mcp-next:warning`, `mcp-next:notification`, `mcp-next:app` (a view was loaded, with its CSP), `mcp-next:app-log`.
 - **`mcp-next.json`**: servers from the earlier version's config file are still read, with `direct` exposure.
 
-The layer reaches upstream through the hooks the patch adds (`McpExtensionHooks` in the vendored `index.ts`, `McpClientHooks` in `runtime.ts`): client capabilities, per-client setup, a wrapper around tool calls (`callTool`, which Apps uses; `callToolDirectly` bypasses it), `/mcp` subcommands, status lines, a per-tool exposure override (`toolExposure`), and access to the server list. In `McpClient`, the patch lets `request()` take HTTP headers and report the request id (Events), adds `setExtensionResultResolver()` (Tasks completes `resultType: "task"` with it), and makes `answerInputRequests()` public.
+The layer reaches upstream through the hooks the patch adds (`McpExtensionHooks` in the vendored `index.ts`, `McpClientHooks` in `runtime.ts`): client capabilities, per-client setup, a wrapper around tool calls (`callTool`, which Apps uses; `callToolDirectly` bypasses it), `/mcp` subcommands, status lines, a per-tool exposure override (`toolExposure`), a flag that codemode may write its prompt section after this extension (`codemodeMayRunAfter`), and access to the server list. In `McpClient`, the patch lets `request()` take HTTP headers and report the request id (Events), adds `setExtensionResultResolver()` (Tasks completes `resultType: "task"` with it), and makes `answerInputRequests()` public.
 
 Invariants to keep:
 

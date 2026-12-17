@@ -492,6 +492,8 @@ export function createMcpNextExtension(options: McpNextOptions = {}): ExtensionF
 				commands,
 				// A tool for views only is never the model's, whatever the configuration says.
 				toolExposure: (_server, tool, configured) => (apps.hiddenFromModel(tool) ? "hidden" : configured),
+				// pi can load builtin:codemode after this extension, as it does with `-e`.
+				codemodeMayRunAfter: true,
 				statusLines: () => [
 					...[...watches].map(([id, watch]) => `watch ${id}: ${watch.server}/${watch.subject} (${watch.mode})`),
 					...apps.openLines(),
